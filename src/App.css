@@ -149,15 +149,25 @@ button:disabled {
   opacity: 0.7;
 }
 
-.msg.user strong {
-  color: rgba(255, 255, 255, 0.85);
+.msg:last-child p:last-child {
   opacity: 1;
+}
+
+.msg p + p {
+  margin-top: 0.4rem;
 }
 
 .msg p {
   margin: 0;
   white-space: pre-wrap;
+  opacity: 0.62;
   word-break: break-word;
+}
+
+.msg.user p,
+.msg.user strong {
+  color: rgba(255, 255, 255, 0.85);
+  opacity: 1;
 }
 
 .hint {
@@ -187,6 +197,16 @@ button:disabled {
   background: transparent;
   box-shadow: none;
   padding: 0.6rem 0.7rem;
+  scrollbar-width: none;
+}
+
+.chatbox textarea::-webkit-scrollbar {
+  display: none;
+}
+
+.chatbox > .fab {
+  flex: 0 0 auto;
+  align-self: flex-end;
 }
 
 .actions {
@@ -220,6 +240,15 @@ button:disabled {
 .fab.send:hover {
   background-color: #2f5cc0;
   border-color: transparent;
+}
+
+.fab.readback {
+  color: #396cd8;
+}
+
+.fab.active {
+  outline: 2px solid #396cd8;
+  outline-offset: 2px;
 }
 
 .modal-backdrop {
@@ -292,6 +321,79 @@ button:disabled {
   display: block;
 }
 
+.msg-count {
+  font-size: 0.78em;
+  opacity: 0.65;
+  white-space: nowrap;
+}
+
+.msg-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}
+
+.meter {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 0.9rem;
+  vertical-align: middle;
+  color: #396cd8;
+}
+
+.meter span {
+  width: 3px;
+  height: 40%;
+  border-radius: 1px;
+  background: currentColor;
+  animation: meter 0.8s ease-in-out infinite alternate;
+}
+
+.meter span:nth-child(2) {
+  animation-delay: 0.1s;
+}
+.meter span:nth-child(3) {
+  animation-delay: 0.2s;
+}
+.meter span:nth-child(4) {
+  animation-delay: 0.3s;
+}
+.meter span:nth-child(5) {
+  animation-delay: 0.4s;
+}
+
+@keyframes meter {
+  from {
+    height: 15%;
+  }
+  to {
+    height: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meter span {
+    animation: none;
+  }
+  .meter span:nth-child(1) {
+    height: 40%;
+  }
+  .meter span:nth-child(2) {
+    height: 70%;
+  }
+  .meter span:nth-child(3) {
+    height: 100%;
+  }
+  .meter span:nth-child(4) {
+    height: 60%;
+  }
+  .meter span:nth-child(5) {
+    height: 35%;
+  }
+}
+
 .modal input[type="range"] {
   padding: 0;
   border: none;
@@ -323,6 +425,10 @@ button:disabled {
 
   .chatbox {
     background-color: rgba(127, 127, 127, 0.18);
+  }
+
+  .fab.readback {
+    color: #8ab0ff;
   }
 
   .modal {
