@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { readOut, sentencesLeft } from "../src/playback";
+import { readOut, sentenceRead, sentencesLeft } from "../src/playback";
 
 const msg = (count: number, revealed = count) => ({
   sentences: Array.from({ length: count }, (_, k) => ({ text: `s${k}`, url: "" })),
@@ -13,6 +13,19 @@ test("sentences left counts only the playing message", () => {
   expect(sentencesLeft(msg(3), 0, { msg: 0, index: 2 })).toBe(0);
   expect(sentencesLeft(msg(3), 0, { msg: 0, index: 9 })).toBe(0);
   expect(sentencesLeft(undefined, 0, { msg: 0, index: 0 })).toBe(0);
+});
+
+test("read sentences grey out until the queue is done", () => {
+  const m = msg(3);
+  // Another message is playing, so this one is not being read.
+  expect(sentenceRead(m, 0, 0, { msg: 1, index: 0 }, false, 0)).toBe(false);
+  // While playing: earlier sentences are read, the current one is not.
+  expect(sentenceRead(m, 0, 0, { msg: 0, index: 1 }, false, 0)).toBe(true);
+  expect(sentenceRead(m, 0, 1, { msg: 0, index: 1 }, false, 0)).toBe(false);
+  // Queue done: every sentence fades back.
+  expect(sentenceRead(m, 0, 0, { msg: 0, index: 3 }, false, 0)).toBe(false);
+  // Queue done, but more sentences still arriving: keep them grey.
+  expect(sentenceRead(m, 0, 0, { msg: 0, index: 3 }, true, 0)).toBe(true);
 });
 
 test("read out needs every sentence revealed and nothing still arriving", () => {

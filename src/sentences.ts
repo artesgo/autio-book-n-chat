@@ -11,7 +11,9 @@ export function takeSentences(buf: string): [string[], string] {
   const re = /(?:[.!?…]+["')\]]*\s+|\n+)/g;
   for (let match = re.exec(buf); match; match = re.exec(buf)) {
     const word = /(\S+)$/.exec(buf.slice(start, match.index))?.[1] ?? "";
-    if (match[0][0] === "." && ABBREVIATIONS.has(word)) continue; // "Mr. Smith" is one sentence
+    // Opening quotes stay attached to the token, so `"Mr.` must still count as a title.
+    const bare = word.replace(/^[^\p{L}]+/u, "");
+    if (match[0][0] === "." && ABBREVIATIONS.has(bare)) continue; // "Mr. Smith" is one sentence
     const end = match.index + match[0].length;
     const sentence = buf.slice(start, end).trim();
     if (sentence) out.push(sentence);

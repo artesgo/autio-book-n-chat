@@ -1,5 +1,13 @@
 import { beforeEach, expect, test } from "vitest";
-import { loadSettings, loadVolume, saveSettings, saveVolume } from "../src/settings";
+import { DEFAULT_SILENCE_THRESHOLD } from "../src/dictation";
+import {
+  loadSettings,
+  loadSilenceThreshold,
+  loadVolume,
+  saveSettings,
+  saveSilenceThreshold,
+  saveVolume,
+} from "../src/settings";
 
 const store = new Map<string, string>();
 
@@ -42,4 +50,14 @@ test("volume is clamped and defaults when unparsable", () => {
   expect(loadVolume()).toBe(0);
   localStorage.setItem("voicestudio.volume", "loud");
   expect(loadVolume()).toBe(1);
+});
+
+test("silence threshold defaults and round-trips", () => {
+  expect(loadSilenceThreshold()).toBe(DEFAULT_SILENCE_THRESHOLD);
+  saveSilenceThreshold(0.045);
+  expect(loadSilenceThreshold()).toBe(0.045);
+  localStorage.setItem("voicestudio.silence", "0");
+  expect(loadSilenceThreshold()).toBe(DEFAULT_SILENCE_THRESHOLD);
+  localStorage.setItem("voicestudio.silence", "loud");
+  expect(loadSilenceThreshold()).toBe(DEFAULT_SILENCE_THRESHOLD);
 });

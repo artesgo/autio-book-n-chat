@@ -7,6 +7,18 @@ export function sentencesLeft(m: MessageLike | undefined, i: number, playback: P
   return playback?.msg === i ? Math.max(0, (m?.sentences?.length ?? 0) - playback.index - 1) : 0;
 }
 
+// Sentence k has been spoken and greys out until the whole queue is done reading.
+export function sentenceRead(
+  m: MessageLike,
+  i: number,
+  k: number,
+  playback: Playback | null,
+  busy: boolean,
+  ttsBusy: number,
+) {
+  return playback?.msg === i && k < playback.index && !readOut(m, i, playback, busy, ttsBusy);
+}
+
 // Done being read: every sentence revealed and nothing still arriving.
 export function readOut(
   m: MessageLike,

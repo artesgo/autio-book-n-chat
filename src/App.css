@@ -149,19 +149,41 @@ button:disabled {
   opacity: 0.7;
 }
 
-.msg:last-child p:last-child {
-  opacity: 1;
+.sentence {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: sentence-in 0.3s ease;
 }
 
-.msg p + p {
-  margin-top: 0.4rem;
+/* Padding, not margin, so the gap collapses with the height while it eases in. */
+.sentence + .sentence > p {
+  padding-top: 0.4rem;
+}
+
+.sentence > p {
+  overflow: hidden;
+}
+
+@keyframes sentence-in {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+  to {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
 }
 
 .msg p {
   margin: 0;
   white-space: pre-wrap;
-  opacity: 0.62;
   word-break: break-word;
+  transition: opacity 0.3s ease;
+}
+
+.msg p.read {
+  opacity: 0.62;
 }
 
 .msg.user p,
@@ -178,6 +200,42 @@ button:disabled {
 
 .composer {
   padding: 0.5rem 0.75rem 0.75rem;
+}
+
+.dictation-status {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0 0.4rem;
+  padding: 0 0.3rem;
+  font-size: 0.82rem;
+  opacity: 0.8;
+}
+
+.rec-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: #c0392b;
+  animation: rec-pulse 1s ease-in-out infinite;
+}
+
+@keyframes rec-pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.calibrate {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+}
+
+.calibration-info {
+  font-size: 0.8rem;
+  opacity: 0.75;
 }
 
 .chatbox {
@@ -211,9 +269,10 @@ button:disabled {
 
 .actions {
   flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
+  display: grid;
+  grid-template-columns: repeat(2, 2.1rem);
+  align-content: end;
+  justify-content: end;
   gap: 0.35rem;
 }
 
@@ -244,6 +303,24 @@ button:disabled {
 
 .fab.readback {
   color: #396cd8;
+}
+
+.fab.stream {
+  color: #8e44ad;
+}
+
+.fab.dictation {
+  color: #c0392b;
+}
+
+.fab.dictation.recording {
+  background-color: #c0392b;
+  color: #fff;
+  border-color: transparent;
+}
+
+.fab.dictation.active {
+  outline-color: #c0392b;
 }
 
 .fab.active {
@@ -374,6 +451,12 @@ button:disabled {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sentence {
+    animation: none;
+  }
+  .rec-dot {
+    animation: none;
+  }
   .meter span {
     animation: none;
   }
@@ -429,6 +512,14 @@ button:disabled {
 
   .fab.readback {
     color: #8ab0ff;
+  }
+
+  .fab.stream {
+    color: #c39bd3;
+  }
+
+  .fab.dictation {
+    color: #ff8a80;
   }
 
   .modal {

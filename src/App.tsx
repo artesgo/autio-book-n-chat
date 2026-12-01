@@ -1,9 +1,51 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import "./App.css";
-import { readOut, sentencesLeft, type Playback } from "./playback";
+import { calibrateSilence, rms } from "./dictation";
+import { readOut, sentenceRead, sentencesLeft, type Playback } from "./playback";
 import { takeSentences } from "./sentences";
-import { loadSettings, loadVolume, saveSettings, saveVolume } from "./settings";
+import {
+  loadSettings,
+  loadSilenceThreshold,
+  loadVolume,
+  saveSettings,
+  saveSilenceThreshold,
+  saveVolume,
+} from "./settings";
+
+// A pause this long after speech ends the utterance and sends it to transcribe.
+const SILENCE_MS = 1200;
+const MAX_RECORDING_MS = 60_000;
+
+// Built-in Pocket TTS voices, the only ones the bundled weights ship with.
+const POCKET_VOICES: [id: string, language: string][] = [
+  ["alba", "en"],
+  ["giovanni", "it"],
+  ["lola", "es"],
+  ["juergen", "de"],
+  ["rafael", "pt"],
+  ["estelle", "fr"],
+  ["anna", "en"],
+  ["azelma", "en"],
+  ["bill_boerst", "en"],
+  ["caro_davy", "en"],
+  ["charles", "en"],
+  ["cosette", "en"],
+  ["eponine", "en"],
+  ["eve", "en"],
+  ["fantine", "en"],
+  ["george", "en"],
+  ["jane", "en"],
+  ["jean", "en"],
+  ["javert", "en"],
+  ["marius", "en"],
+  ["mary", "en"],
+  ["michael", "en"],
+  ["paul", "en"],
+  ["peter_yearsley", "en"],
+  ["stuart_bell", "en"],
+  ["vera", "en"],
+];
 
 type Voice = { voice_id: string; name: string };
 type Sentence = { text: string; url: string };
@@ -17,9 +59,9 @@ type ChatMessage = {
 type ChatEvent = { delta?: string | null; done: boolean };
 
 // Animated VU bars shown while a TTS request is in flight.
-function DecibelMeter() {
+function DecibelMeter({ label = "VoiceStudio is generating speech" }: { label?: string }) {
   return (
-    <span className="meter" role="status" aria-label="VoiceStudio is generating speech">
+    <span className="meter" role="status" aria-label={label}>
       {[0, 1, 2, 3, 4].map((i) => (
         <span key={i} />
       ))}
@@ -31,6 +73,13 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [model, setModel] = useState(() => loadSettings().model ?? "tts-1");
   const [voice, setVoice] = useState(() => loadSettings().voice ?? "default");
+  const [engine, setEngine] = useState<"voicestudio" | "pocket">(
+    () => loadSettings().engine ?? "voicestudio",
+  );
+  const [pocketVoice, setPocketVoice] = useState(() => {
+    const saved = loadSettings().pocketVoice;
+    return POCKET_VOICES.some(([id]) => id === saved) ? saved! : "alba";
+  });
   const [text, setText] = useState("Hello from VoiceStudio.");
   const [models, setModels] = useState<string[]>([]);
   const [voices, setVoices] = useState<Voice[]>([]);
@@ -45,11 +94,24 @@ function App() {
   const [draft, setDraft] = useState("");
   const [playback, setPlayback] = useState<Playback | null>(null);
   const [paused, setPaused] = useState(false);
-  const [mode, setMode] = useState<"chat" | "readback">("chat");
+  const [mode, setMode] = useState<"chat" | "stream" | "readback">("chat");
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [dictating, setDictating] = useState(false);
+  const [silenceThreshold, setSilenceThreshold] = useState(loadSilenceThreshold);
+  const [calibrating, setCalibrating] = useState(false);
+  const [calibrationMsg, setCalibrationMsg] = useState("");
   const log = useRef<HTMLDivElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const modalClip = useRef<HTMLAudioElement | null>(null);
+  const recorder = useRef<MediaRecorder | null>(null);
+  const vadTimer = useRef<number | null>(null);
+  const audioContext = useRef<AudioContext | null>(null);
+  const micStream = useRef<MediaStream | null>(null);
+  const dictatingRef = useRef(false);
+  const sessionId = useRef(0);
   const ttsQueue = useRef<Promise<void>>(Promise.resolve());
+  const messagesRef = useRef(messages);
 
   useEffect(() => {
     invoke<string[]>("list_tts_models")
@@ -74,8 +136,24 @@ function App() {
   }, []);
 
   useEffect(() => {
-    saveSettings({ model, voice, chatModel });
-  }, [model, voice, chatModel]);
+    saveSettings({ engine, model, voice, pocketVoice, chatModel });
+  }, [engine, model, voice, pocketVoice, chatModel]);
+
+  // Dictation transcribes after a delay, so it must send against the latest thread.
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  // Release the mic and level timer if the window closes mid-capture.
+  useEffect(
+    () => () => {
+      dictatingRef.current = false;
+      if (vadTimer.current !== null) clearInterval(vadTimer.current);
+      micStream.current?.getTracks().forEach((t) => t.stop());
+      audioContext.current?.close().catch(() => {});
+    },
+    [],
+  );
 
   useEffect(() => {
     const el = log.current;
@@ -163,7 +241,9 @@ function App() {
   async function synthesize(input: string) {
     setTtsBusy((n) => n + 1);
     try {
-      return await invoke<ArrayBuffer>("synthesize_speech", { model, voice, input });
+      return engine === "pocket"
+        ? await invoke<ArrayBuffer>("synthesize_pocket", { text: input, voice: pocketVoice })
+        : await invoke<ArrayBuffer>("synthesize_speech", { model, voice, input });
     } finally {
       setTtsBusy((n) => n - 1);
     }
@@ -220,19 +300,28 @@ function App() {
     }
   }
 
-  async function send(e: React.FormEvent) {
+  function send(e: React.FormEvent) {
     e.preventDefault();
-    if (!draft.trim() || !chatModel) return;
-    setMode("chat");
-    const thread: ChatMessage[] = [...messages, { role: "user", content: draft.trim() }];
+    if (recording || dictating) return;
+    sendText(draft);
+  }
+
+  // speak = false streams the raw reply into the bubble without reading it aloud.
+  async function sendText(input: string, speak = true) {
+    const content = input.trim();
+    if (!content || !chatModel) return;
+    setMode(speak ? "chat" : "stream");
+    const thread: ChatMessage[] = [...messagesRef.current, { role: "user", content }];
     const at = thread.length; // index of the assistant message in the new list
     setMessages([...thread, { role: "assistant", content: "" }]);
     setDraft("");
     setBusy(true);
     setError("");
-    setPlayback({ msg: at, index: 0 }); // speak this reply as it streams
-    setPaused(false);
-    modalClip.current?.pause();
+    if (speak) {
+      setPlayback({ msg: at, index: 0 }); // speak this reply as it streams
+      setPaused(false);
+      modalClip.current?.pause();
+    }
     // Readbacks are local speech, not part of the conversation sent to LM Studio.
     const history = thread.filter((m) => !m.readback);
 
@@ -241,14 +330,21 @@ function App() {
     const channel = new Channel<ChatEvent>();
     channel.onmessage = (ev) => {
       if (ev.delta) {
-        full += ev.delta;
-        pending += ev.delta;
-        // The bubble is filled by enqueueSpeech, one ready sentence at a time.
-        const [ready, rest] = takeSentences(pending);
-        pending = rest;
-        ready.forEach((s) => enqueueSpeech(at, s));
+        const delta = ev.delta;
+        full += delta;
+        if (speak) {
+          pending += delta;
+          // The bubble is filled by enqueueSpeech, one ready sentence at a time.
+          const [ready, rest] = takeSentences(pending);
+          pending = rest;
+          ready.forEach((s) => enqueueSpeech(at, s));
+        } else {
+          setMessages((old) =>
+            old.map((m, i) => (i === at ? { ...m, content: m.content + delta } : m)),
+          );
+        }
       }
-      if (ev.done && pending.trim()) {
+      if (speak && ev.done && pending.trim()) {
         enqueueSpeech(at, pending.trim());
         pending = "";
       }
@@ -259,7 +355,7 @@ function App() {
     } catch (err) {
       if (!full) {
         setMessages((old) => old.slice(0, at));
-        setPlayback(null);
+        if (speak) setPlayback(null);
       }
       setError(String(err));
     } finally {
@@ -283,7 +379,174 @@ function App() {
     sentences.forEach((s) => enqueueSpeech(at, s));
   }
 
-  const voiceName = voices.find((v) => v.voice_id === voice)?.name ?? voice;
+  // Dictation stays on across utterances: each pause transcribes and sends,
+  // then the same mic listens again until the user turns the mode off.
+  async function toggleDictation() {
+    if (dictatingRef.current) {
+      stopDictation();
+      return;
+    }
+    setError("");
+    dictatingRef.current = true;
+    setDictating(true);
+    const id = ++sessionId.current;
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+      });
+    } catch (err) {
+      dictatingRef.current = false;
+      setDictating(false);
+      setError(String(err));
+      return;
+    }
+    if (!dictatingRef.current || sessionId.current !== id) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    micStream.current = stream;
+    try {
+      const ctx = new AudioContext();
+      audioContext.current = ctx;
+      if (ctx.state === "suspended") await ctx.resume();
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      ctx.createMediaStreamSource(stream).connect(analyser);
+      if (!dictatingRef.current || sessionId.current !== id) return;
+      listenForUtterance(stream, analyser, id);
+    } catch (err) {
+      stopDictation();
+      setError(String(err));
+    }
+  }
+
+  function listenForUtterance(stream: MediaStream, analyser: AnalyserNode, id: number) {
+    const chunks: Blob[] = [];
+    const mr = new MediaRecorder(stream);
+    recorder.current = mr;
+    mr.ondataavailable = (e) => {
+      if (e.data.size) chunks.push(e.data);
+    };
+    mr.onstop = async () => {
+      if (recorder.current === mr) recorder.current = null;
+      if (sessionId.current === id) {
+        setRecording(false);
+        setTranscribing(true);
+      }
+      try {
+        const audio = new Blob(chunks, { type: mr.mimeType });
+        const text = await invoke<string>("transcribe_speech", await audio.arrayBuffer(), {
+          headers: { "x-audio-type": audio.type },
+        });
+        if (text.trim()) await sendText(text);
+        else setError("No speech detected.");
+      } catch (err) {
+        setError(String(err));
+      } finally {
+        if (sessionId.current === id) setTranscribing(false);
+        if (dictatingRef.current && sessionId.current === id) {
+          listenForUtterance(stream, analyser, id);
+        }
+      }
+    };
+
+    const samples = new Float32Array(analyser.fftSize);
+    const startedAt = performance.now();
+    let heardSpeech = false;
+    let lastLoudAt = startedAt;
+    vadTimer.current = window.setInterval(() => {
+      analyser.getFloatTimeDomainData(samples);
+      const now = performance.now();
+      if (rms(samples) >= silenceThreshold) {
+        heardSpeech = true;
+        lastLoudAt = now;
+      }
+      if (
+        (heardSpeech && now - lastLoudAt >= SILENCE_MS) ||
+        now - startedAt >= MAX_RECORDING_MS
+      ) {
+        stopUtterance();
+      }
+    }, 50);
+
+    mr.start();
+    setRecording(true);
+  }
+
+  function stopUtterance() {
+    if (vadTimer.current !== null) {
+      clearInterval(vadTimer.current);
+      vadTimer.current = null;
+    }
+    if (recorder.current?.state === "recording") recorder.current.stop();
+  }
+
+  function stopDictation() {
+    dictatingRef.current = false;
+    setDictating(false);
+    setRecording(false);
+    setTranscribing(false);
+    sessionId.current++;
+    stopUtterance();
+    micStream.current?.getTracks().forEach((t) => t.stop());
+    micStream.current = null;
+    audioContext.current?.close().catch(() => {});
+    audioContext.current = null;
+  }
+
+  // Measures the room while the user stays quiet, then stores the threshold.
+  async function calibrateSilenceLevel() {
+    setError("");
+    setCalibrationMsg("");
+    setCalibrating(true);
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+      });
+    } catch (err) {
+      setCalibrating(false);
+      setError(String(err));
+      return;
+    }
+    let ctx: AudioContext | null = null;
+    try {
+      ctx = new AudioContext();
+      if (ctx.state === "suspended") await ctx.resume();
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      ctx.createMediaStreamSource(stream).connect(analyser);
+      const samples = new Float32Array(analyser.fftSize);
+      const readings: number[] = [];
+      await new Promise<void>((resolve) => {
+        const startedAt = performance.now();
+        const timer = window.setInterval(() => {
+          analyser.getFloatTimeDomainData(samples);
+          readings.push(rms(samples));
+          if (performance.now() - startedAt >= 2500) {
+            clearInterval(timer);
+            resolve();
+          }
+        }, 50);
+      });
+      const threshold = calibrateSilence(readings);
+      setSilenceThreshold(threshold);
+      saveSilenceThreshold(threshold);
+      setCalibrationMsg("Silence threshold saved.");
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      stream.getTracks().forEach((t) => t.stop());
+      await ctx?.close().catch(() => {});
+      setCalibrating(false);
+    }
+  }
+
+  const voiceName =
+    engine === "pocket"
+      ? pocketVoice
+      : (voices.find((v) => v.voice_id === voice)?.name ?? voice);
   const isSpeaking = (i: number) => playback?.msg === i && !!clip && !paused;
 
   return (
@@ -302,7 +565,19 @@ function App() {
 								{m.sentences?.length ? (
 									m.sentences
 										.slice(0, m.revealed ?? 0)
-										.map((s, k) => <p key={k}>{s.text}</p>)
+										.map((s, k) => (
+											<div className="sentence" key={k}>
+												<p
+													className={
+														sentenceRead(m, i, k, playback, busy, ttsBusy)
+															? "read"
+															: undefined
+													}
+												>
+													{s.text}
+												</p>
+											</div>
+										))
 								) : (
 									<p className={(busy || ttsBusy > 0) ? "reading" : ""}>
 										{m.content}
@@ -350,7 +625,13 @@ function App() {
 										</span>
 									) : null}
 									{i === messages.length - 1 && (busy || ttsBusy > 0) ? (
-										<DecibelMeter />
+										<DecibelMeter
+											label={
+												engine === "pocket"
+													? "Pocket TTS is generating speech"
+													: "VoiceStudio is generating speech"
+											}
+										/>
 									) : null}
 								</div>
 							) : null}
@@ -370,6 +651,19 @@ function App() {
 				{clip && <audio ref={audio} src={clip} />}
 
 				<div className="composer">
+					{(recording || transcribing) && (
+						<p className="dictation-status" aria-live="polite">
+							{recording ? (
+								<>
+									<span className="rec-dot" aria-hidden="true" /> Listening… pause to send
+								</>
+							) : (
+								<>
+									<DecibelMeter label="Transcribing speech" /> Transcribing…
+								</>
+							)}
+						</p>
+					)}
 					<div className="chatbox">
 						<button
 							type="button"
@@ -409,6 +703,7 @@ function App() {
 								) {
 									e.preventDefault();
 									if (mode === "readback") readback();
+									else if (mode === "stream") sendText(draft, false);
 									else e.currentTarget.form?.requestSubmit();
 								}
 							}}
@@ -420,7 +715,7 @@ function App() {
 								className={`fab send${mode === "chat" ? " active" : ""}`}
 								aria-label="Send to chat"
 								title="Send to chat — Enter uses the active mode"
-								disabled={busy || !draft.trim() || !chatModel}
+								disabled={busy || dictating || !draft.trim() || !chatModel}
 							>
 								<svg
 									viewBox="0 0 24 24"
@@ -434,11 +729,29 @@ function App() {
 							</button>
 							<button
 								type="button"
+								className={`fab stream${mode === "stream" ? " active" : ""}`}
+								aria-label="Stream reply from LM Studio"
+								title="Stream reply as text — Enter uses the active mode"
+								onClick={() => sendText(draft, false)}
+								disabled={busy || dictating || !draft.trim() || !chatModel}
+							>
+								<svg
+									viewBox="0 0 24 24"
+									width="18"
+									height="18"
+									fill="currentColor"
+									aria-hidden="true"
+								>
+									<path d="M13 2 4 14h6l-1 8 9-12h-6z" />
+								</svg>
+							</button>
+							<button
+								type="button"
 								className={`fab readback${mode === "readback" ? " active" : ""}`}
-								aria-label="Read back with VoiceStudio"
-								title="Read back with VoiceStudio — Enter uses the active mode"
+								aria-label={`Read back with ${engine === "pocket" ? "Pocket TTS" : "VoiceStudio"}`}
+								title={`Read back with ${engine === "pocket" ? "Pocket TTS" : "VoiceStudio"} - Enter uses the active mode`}
 								onClick={readback}
-								disabled={busy || !draft.trim()}
+								disabled={busy || dictating || !draft.trim()}
 							>
 								<svg
 									viewBox="0 0 24 24"
@@ -450,6 +763,25 @@ function App() {
 									<path d="M3 9v6h4l5 5V4L7 9H3z" />
 									<path d="M16.5 12a4.5 4.5 0 0 0-2.5-4.03v8.06A4.5 4.5 0 0 0 16.5 12z" />
 									<path d="M14 3.23v2.06a6.5 6.5 0 0 1 0 13.42v2.06a8.5 8.5 0 0 0 0-17.54z" />
+								</svg>
+							</button>
+							<button
+								type="button"
+								className={`fab dictation${dictating ? " active" : ""}${recording ? " recording" : ""}`}
+								aria-label={dictating ? "Stop dictation" : "Start dictation"}
+								title={dictating ? "Stop dictation" : "Dictate messages hands-free"}
+								onClick={toggleDictation}
+								disabled={!chatModel}
+							>
+								<svg
+									viewBox="0 0 24 24"
+									width="18"
+									height="18"
+									fill="currentColor"
+									aria-hidden="true"
+								>
+									<path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3z" />
+									<path d="M19 11a7 7 0 0 1-14 0H3a9 9 0 0 0 8 8.94V23h2v-3.06A9 9 0 0 0 21 11h-2z" />
 								</svg>
 							</button>
 						</div>
@@ -484,47 +816,78 @@ function App() {
 
 						<form className="stack" onSubmit={speak}>
 							<label>
-								TTS model
-								{models.length > 0 ? (
+								TTS engine
+								<select
+									value={engine}
+									onChange={(e) => setEngine(e.target.value as "voicestudio" | "pocket")}
+								>
+									<option value="voicestudio">VoiceStudio</option>
+									<option value="pocket">Pocket TTS</option>
+								</select>
+							</label>
+							{engine === "voicestudio" ? (
+								<>
+									<label>
+										TTS model
+										{models.length > 0 ? (
+											<select
+												value={model}
+												onChange={(e) => setModel(e.target.value)}
+											>
+												{models.map((m) => (
+													<option key={m} value={m}>
+														{m}
+													</option>
+												))}
+											</select>
+										) : (
+											<input
+												value={model}
+												onChange={(e) => setModel(e.target.value)}
+												required
+											/>
+										)}
+									</label>
+									<label>
+										Voice
+										{voices.length > 0 ? (
+											<select
+												value={voice}
+												onChange={(e) => setVoice(e.target.value)}
+											>
+												{voices.map((v) => (
+													<option key={v.voice_id} value={v.voice_id}>
+														{v.name}
+													</option>
+												))}
+											</select>
+										) : (
+											<input
+												value={voice}
+												onChange={(e) => setVoice(e.target.value)}
+												required
+											/>
+										)}
+									</label>
+								</>
+							) : (
+								<label>
+									Pocket voice
 									<select
-										value={model}
-										onChange={(e) => setModel(e.target.value)}
+										value={pocketVoice}
+										onChange={(e) => setPocketVoice(e.target.value)}
 									>
-										{models.map((m) => (
-											<option key={m} value={m}>
-												{m}
+										{POCKET_VOICES.map(([id, language]) => (
+											<option key={id} value={id}>
+												{id} ({language})
 											</option>
 										))}
 									</select>
-								) : (
-									<input
-										value={model}
-										onChange={(e) => setModel(e.target.value)}
-										required
-									/>
-								)}
-							</label>
-							<label>
-								Voice
-								{voices.length > 0 ? (
-									<select
-										value={voice}
-										onChange={(e) => setVoice(e.target.value)}
-									>
-										{voices.map((v) => (
-											<option key={v.voice_id} value={v.voice_id}>
-												{v.name}
-											</option>
-										))}
-									</select>
-								) : (
-									<input
-										value={voice}
-										onChange={(e) => setVoice(e.target.value)}
-										required
-									/>
-								)}
-							</label>
+									<span className="calibration-info">
+										Starts with the app; the first launch downloads ~440 MB.
+									</span>
+								</label>
+							)}
 							<label>
 								Chat model
 								{lmModels.length > 0 ? (
@@ -558,6 +921,24 @@ function App() {
 									aria-label="Playback volume"
 								/>
 							</label>
+							<div className="calibrate">
+								<span>Dictation silence</span>
+								<button
+									type="button"
+									onClick={calibrateSilenceLevel}
+									disabled={calibrating || busy || recording}
+								>
+									{calibrating ? "Listening to the room…" : "Calibrate silence"}
+								</button>
+								<span className="calibration-info">
+									{calibrating
+										? "Stay quiet for a few seconds."
+										: `Silence threshold: ${(silenceThreshold * 100).toFixed(1)}%`}
+								</span>
+								{calibrationMsg && (
+									<span className="calibration-info">{calibrationMsg}</span>
+								)}
+							</div>
 							<label>
 								Input
 								<textarea
@@ -570,7 +951,14 @@ function App() {
 							<button type="submit" disabled={busy}>
 								{busy ? (
 									<>
-										<DecibelMeter /> Generating…
+										<DecibelMeter
+											label={
+												engine === "pocket"
+													? "Pocket TTS is generating speech"
+													: "VoiceStudio is generating speech"
+											}
+										/>{" "}
+										Generating…
 									</>
 								) : (
 									"Speak"

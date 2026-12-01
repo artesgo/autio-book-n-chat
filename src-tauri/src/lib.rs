@@ -1,7 +1,19 @@
+use std::sync::Mutex;
 use std::time::Duration;
+use tauri::Manager;
+use tauri_plugin_shell::{process::CommandChild, ShellExt};
 
 const VOICESTUDIO_URL: &str = "http://127.0.0.1:3900/v1";
+const TRANSCRIBE_URL: &str = "http://127.0.0.1:3900/transcribe";
+// Pocket TTS binds to localhost (IPv6 ::1 on Windows), so don't force 127.0.0.1 here.
+const POCKET_URL: &str = "http://localhost:8000/tts";
 const LMSTUDIO_URL: &str = "http://127.0.0.1:1234/v1";
+
+// The bundled Pocket TTS process, kept so it can be stopped when the app exits.
+struct PocketServer {
+    child: Mutex<Option<CommandChild>>,
+    error: Option<String>,
+}
 
 #[derive(serde::Deserialize)]
 struct ModelsResponse {
@@ -55,6 +67,11 @@ struct StreamChoice {
 #[derive(serde::Deserialize)]
 struct StreamDelta {
     content: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct Transcription {
+    text: String,
 }
 
 async fn get_text(url: &str) -> Result<String, String> {
@@ -209,6 +226,80 @@ async fn chat_completion_stream(
         .map_err(|e| e.to_string())
 }
 
+// VoiceStudio/ffmpeg picks the decoder from the extension, and MediaRecorder
+// reports a different container per platform.
+fn audio_filename(content_type: &str) -> &'static str {
+    if content_type.contains("ogg") {
+        "dictation.ogg"
+    } else if content_type.contains("mp4") {
+        "dictation.m4a"
+    } else if content_type.contains("wav") {
+        "dictation.wav"
+    } else {
+        "dictation.webm"
+    }
+}
+
+// Takes the recorded audio as a raw IPC body, transcribes it, and returns the
+// text for the frontend to send as the user's chat message.
+#[tauri::command]
+async fn transcribe_speech(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(audio) = request.body() else {
+        return Err("Expected raw audio bytes".into());
+    };
+    let content_type = request
+        .headers()
+        .get("x-audio-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+
+    let form = reqwest::multipart::Form::new()
+        .part(
+            "audio",
+            reqwest::multipart::Part::bytes(audio.clone()).file_name(audio_filename(content_type)),
+        )
+        .text("dictation", "true");
+
+    let response = reqwest::Client::new()
+        .post(TRANSCRIBE_URL)
+        .timeout(Duration::from_secs(300))
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|e| format!("VoiceStudio unreachable: {e}"))?;
+
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("VoiceStudio error {status}: {body}"));
+    }
+
+    let body = response
+        .text()
+        .await
+        .map_err(|e| format!("Failed to read transcription: {e}"))?;
+    let parsed: Transcription =
+        serde_json::from_str(&body).map_err(|e| format!("Bad /transcribe response: {e}"))?;
+    Ok(parsed.text)
+}
+
+async fn wav_bytes(
+    response: reqwest::Response,
+    service: &str,
+) -> Result<tauri::ipc::Response, String> {
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("{service} error {status}: {body}"));
+    }
+
+    let wav = response
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed to read audio: {e}"))?;
+    Ok(tauri::ipc::Response::new(wav.to_vec()))
+}
+
 // Returns the raw WAV bytes; the frontend turns them into a Blob and plays them.
 #[tauri::command]
 async fn synthesize_speech(
@@ -229,25 +320,88 @@ async fn synthesize_speech(
         .await
         .map_err(|e| format!("VoiceStudio unreachable: {e}"))?;
 
-    let status = response.status();
-    if !status.is_success() {
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("VoiceStudio error {status}: {body}"));
-    }
+    wav_bytes(response, "VoiceStudio").await
+}
 
-    let wav = response
-        .bytes()
-        .await
-        .map_err(|e| format!("Failed to read audio: {e}"))?;
-    Ok(tauri::ipc::Response::new(wav.to_vec()))
+// The bundled server takes several seconds to load its model after launch, so
+// requests wait for the port instead of failing on the first sentence. The
+// voice is a built-in name; cloning URLs need Kyutai's gated weights.
+#[tauri::command]
+async fn synthesize_pocket(
+    text: String,
+    voice: String,
+    server: tauri::State<'_, PocketServer>,
+) -> Result<tauri::ipc::Response, String> {
+    let mut last = String::new();
+    for _ in 0..120 {
+        let form = reqwest::multipart::Form::new()
+            .text("text", text.clone())
+            .text("voice_url", voice.clone());
+        match reqwest::Client::new()
+            .post(POCKET_URL)
+            .timeout(Duration::from_secs(300))
+            .multipart(form)
+            .send()
+            .await
+        {
+            Ok(response) => return wav_bytes(response, "Pocket TTS").await,
+            // Another Pocket TTS may already own the port, so only report a
+            // spawn failure once the request itself can't connect.
+            Err(e) if e.is_connect() => {
+                if let Some(error) = &server.error {
+                    return Err(error.clone());
+                }
+                last = e.to_string();
+            }
+            Err(e) => return Err(format!("Pocket TTS error: {e}")),
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    Err(format!("Pocket TTS did not start: {last}"))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_shell::init())
+        .on_permission_request(|_, kind| match kind {
+            tauri::webview::PermissionKind::Microphone => tauri::webview::PermissionResponse::Allow,
+            _ => tauri::webview::PermissionResponse::Default,
+        })
+        .setup(|app| {
+            let (child, error) = match app
+                .shell()
+                .sidecar("pocket-tts")
+                .and_then(|cmd| cmd.args(["serve", "--port", "8000"]).spawn())
+            {
+                Ok((mut events, child)) => {
+                    // Drain the log so a full pipe can never stall the server.
+                    tauri::async_runtime::spawn(async move {
+                        use tauri_plugin_shell::process::CommandEvent;
+                        while let Some(event) = events.recv().await {
+                            if let CommandEvent::Stdout(line) | CommandEvent::Stderr(line) = event {
+                                eprintln!("[pocket-tts] {}", String::from_utf8_lossy(&line));
+                            }
+                        }
+                    });
+                    (Some(child), None)
+                }
+                Err(e) => (
+                    None,
+                    Some(format!("Pocket TTS sidecar failed to start: {e}")),
+                ),
+            };
+            app.manage(PocketServer {
+                child: Mutex::new(child),
+                error,
+            });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             synthesize_speech,
+            synthesize_pocket,
+            transcribe_speech,
             list_tts_models,
             list_voices,
             list_lm_models,
@@ -255,13 +409,31 @@ pub fn run() {
             warmup,
             warm_lm
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(server) = app.try_state::<PocketServer>() {
+                    if let Some(child) = server.child.lock().unwrap().take() {
+                        let _ = child.kill();
+                    }
+                }
+            }
+        });
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{sse_delta, tts_model_ids};
+    use super::{audio_filename, sse_delta, tts_model_ids};
+
+    #[test]
+    fn picks_audio_extension_from_content_type() {
+        assert_eq!(audio_filename("audio/webm;codecs=opus"), "dictation.webm");
+        assert_eq!(audio_filename("audio/ogg;codecs=opus"), "dictation.ogg");
+        assert_eq!(audio_filename("audio/mp4"), "dictation.m4a");
+        assert_eq!(audio_filename("audio/wav"), "dictation.wav");
+        assert_eq!(audio_filename(""), "dictation.webm");
+    }
 
     #[test]
     fn keeps_only_tts_models() {
