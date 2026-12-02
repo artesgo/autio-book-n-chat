@@ -122,6 +122,12 @@ button:disabled {
   display: none;
 }
 
+/* A short conversation hugs the bottom; the auto margin collapses to zero
+   once the messages overflow and scrolling takes over. */
+.log > .msg:first-child {
+  margin-top: auto;
+}
+
 .msg {
   max-width: 85%;
   padding: 0.5rem 0.8rem;
@@ -150,12 +156,9 @@ button:disabled {
 }
 
 .sentence {
-  display: grid;
-  grid-template-rows: 1fr;
   animation: sentence-in 0.3s ease;
 }
 
-/* Padding, not margin, so the gap collapses with the height while it eases in. */
 .sentence + .sentence > p {
   padding-top: 0.4rem;
 }
@@ -164,14 +167,16 @@ button:disabled {
   overflow: hidden;
 }
 
+/* Transform and opacity only: animating the row height reflows the log while
+   it is pinned to the bottom, which is what made new sentences jitter. */
 @keyframes sentence-in {
   from {
-    grid-template-rows: 0fr;
     opacity: 0;
+    transform: translateY(4px);
   }
   to {
-    grid-template-rows: 1fr;
     opacity: 1;
+    transform: none;
   }
 }
 
@@ -218,6 +223,37 @@ button:disabled {
   border-radius: 50%;
   background: #c0392b;
   animation: rec-pulse 1s ease-in-out infinite;
+}
+
+.mic-meter {
+  position: relative;
+  flex: 0 0 5.5rem;
+  height: 0.4rem;
+  margin: 0 0.1rem;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, 0.28);
+}
+
+.mic-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: #c0392b;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 60ms linear;
+}
+
+.mic-threshold {
+  position: absolute;
+  top: -0.15rem;
+  bottom: -0.15rem;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: 0.75;
 }
 
 @keyframes rec-pulse {
@@ -274,6 +310,11 @@ button:disabled {
   align-content: end;
   justify-content: end;
   gap: 0.35rem;
+}
+
+/* LM Studio offline: readback is the only action left. */
+.actions.solo {
+  grid-template-columns: 2.1rem;
 }
 
 .fab {
@@ -456,6 +497,9 @@ button:disabled {
   }
   .rec-dot {
     animation: none;
+  }
+  .mic-fill {
+    transition: none;
   }
   .meter span {
     animation: none;

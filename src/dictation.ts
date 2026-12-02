@@ -15,3 +15,13 @@ export function calibrateSilence(readings: number[]): number {
   const floor = sorted[Math.floor((sorted.length - 1) * 0.9)];
   return Math.min(0.2, Math.max(0.01, floor * 2.5));
 }
+
+// The meter shows 0..3x the threshold, so its mark sits one third across.
+export const METER_THRESHOLD_PERCENT = 100 / 3;
+
+// Mic level as a 0..1 bar fraction; the threshold always lands at
+// METER_THRESHOLD_PERCENT of the bar, whatever the calibrated value is.
+export function meterFill(level: number, threshold: number): number {
+  if (!(threshold > 0)) return 0;
+  return Math.max(0, Math.min(1, level / (threshold * 3)));
+}

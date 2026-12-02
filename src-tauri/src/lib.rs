@@ -333,7 +333,14 @@ async fn synthesize_pocket(
     server: tauri::State<'_, PocketServer>,
 ) -> Result<tauri::ipc::Response, String> {
     let mut last = String::new();
-    for _ in 0..120 {
+    // Only our own sidecar needs time to load; a standalone service is either
+    // answering now or not running.
+    let attempts = if server.child.lock().unwrap().is_some() {
+        120
+    } else {
+        1
+    };
+    for _ in 0..attempts {
         let form = reqwest::multipart::Form::new()
             .text("text", text.clone())
             .text("voice_url", voice.clone());
@@ -357,7 +364,68 @@ async fn synthesize_pocket(
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    Err(format!("Pocket TTS did not start: {last}"))
+    if server.child.lock().unwrap().is_some() {
+        Err(format!("Pocket TTS did not start: {last}"))
+    } else {
+        Err(format!(
+            "Pocket TTS is not running on localhost:8000 (start `pocket-tts serve`): {last}"
+        ))
+    }
+}
+
+// Windows ships the sidecar binary and starts it with the app.
+#[cfg(target_os = "windows")]
+fn start_pocket(app: &tauri::AppHandle) -> PocketServer {
+    match app
+        .shell()
+        .sidecar("pocket-tts")
+        .and_then(|cmd| cmd.args(["serve", "--port", "8000"]).spawn())
+    {
+        Ok((mut events, child)) => {
+            // Drain the log so a full pipe can never stall the server.
+            tauri::async_runtime::spawn(async move {
+                use tauri_plugin_shell::process::CommandEvent;
+                while let Some(event) = events.recv().await {
+                    if let CommandEvent::Stdout(line) | CommandEvent::Stderr(line) = event {
+                        eprintln!("[pocket-tts] {}", String::from_utf8_lossy(&line));
+                    }
+                }
+            });
+            PocketServer {
+                child: Mutex::new(Some(child)),
+                error: None,
+            }
+        }
+        Err(e) => PocketServer {
+            child: Mutex::new(None),
+            error: Some(format!("Pocket TTS sidecar failed to start: {e}")),
+        },
+    }
+}
+
+// Other platforms have no bundled binary; look for a standalone service instead.
+#[cfg(not(target_os = "windows"))]
+fn start_pocket(_app: &tauri::AppHandle) -> PocketServer {
+    tauri::async_runtime::spawn(async {
+        let found = reqwest::Client::new()
+            .get("http://localhost:8000/")
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success());
+        eprintln!(
+            "[pocket-tts] {}",
+            if found {
+                "standalone service found on http://localhost:8000"
+            } else {
+                "no standalone service on http://localhost:8000; start `pocket-tts serve`"
+            }
+        );
+    });
+    PocketServer {
+        child: Mutex::new(None),
+        error: None,
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -370,32 +438,7 @@ pub fn run() {
             _ => tauri::webview::PermissionResponse::Default,
         })
         .setup(|app| {
-            let (child, error) = match app
-                .shell()
-                .sidecar("pocket-tts")
-                .and_then(|cmd| cmd.args(["serve", "--port", "8000"]).spawn())
-            {
-                Ok((mut events, child)) => {
-                    // Drain the log so a full pipe can never stall the server.
-                    tauri::async_runtime::spawn(async move {
-                        use tauri_plugin_shell::process::CommandEvent;
-                        while let Some(event) = events.recv().await {
-                            if let CommandEvent::Stdout(line) | CommandEvent::Stderr(line) = event {
-                                eprintln!("[pocket-tts] {}", String::from_utf8_lossy(&line));
-                            }
-                        }
-                    });
-                    (Some(child), None)
-                }
-                Err(e) => (
-                    None,
-                    Some(format!("Pocket TTS sidecar failed to start: {e}")),
-                ),
-            };
-            app.manage(PocketServer {
-                child: Mutex::new(child),
-                error,
-            });
+            app.manage(start_pocket(app.handle()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import "./App.css";
-import { calibrateSilence, rms } from "./dictation";
+import { calibrateSilence, meterFill, METER_THRESHOLD_PERCENT, rms } from "./dictation";
 import { readOut, sentenceRead, sentencesLeft, type Playback } from "./playback";
 import { takeSentences } from "./sentences";
 import {
@@ -90,6 +90,8 @@ function App() {
 
   const [lmModels, setLmModels] = useState<string[]>([]);
   const [chatModel, setChatModel] = useState(() => loadSettings().chatModel ?? "");
+  // null = not checked yet; false hides chat/dictation, leaving readback only.
+  const [lmUp, setLmUp] = useState<boolean | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [playback, setPlayback] = useState<Playback | null>(null);
@@ -108,12 +110,28 @@ function App() {
   const vadTimer = useRef<number | null>(null);
   const audioContext = useRef<AudioContext | null>(null);
   const micStream = useRef<MediaStream | null>(null);
+  const micFill = useRef<HTMLSpanElement>(null);
   const dictatingRef = useRef(false);
+  const warmed = useRef(false);
   const sessionId = useRef(0);
   const ttsQueue = useRef<Promise<void>>(Promise.resolve());
   const messagesRef = useRef(messages);
 
   useEffect(() => {
+    // LM Studio can come and go, so poll the port instead of assuming it at launch.
+    const checkLm = () =>
+      invoke<string[]>("list_lm_models")
+        .then((list) => {
+          setLmUp(true);
+          setLmModels(list);
+          setChatModel((current) => (list.includes(current) ? current : list[0] ?? current));
+          if (!warmed.current && list[0]) {
+            warmed.current = true;
+            invoke("warm_lm", { model: list[0] }).catch(() => {}); // preload LM Studio
+          }
+        })
+        .catch(() => setLmUp(false)); // keep the free-text model input if LM Studio is down
+
     invoke<string[]>("list_tts_models")
       .then((list) => {
         setModels(list);
@@ -126,13 +144,9 @@ function App() {
         if (!list.some((v) => v.voice_id === voice)) setVoice(list[0]?.voice_id ?? voice);
       })
       .catch(() => {});
-    invoke<string[]>("list_lm_models")
-      .then((list) => {
-        setLmModels(list);
-        setChatModel((current) => (list.includes(current) ? current : list[0] ?? current));
-        if (list[0]) invoke("warm_lm", { model: list[0] }).catch(() => {}); // preload LM Studio
-      })
-      .catch(() => {}); // keep the free-text model input if LM Studio is down
+    checkLm();
+    const timer = setInterval(checkLm, 5000);
+    return () => clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -155,7 +169,9 @@ function App() {
     [],
   );
 
-  useEffect(() => {
+  // Before paint, so a sentence that appeared at the bottom never flickers
+  // half-visible while the list re-anchors.
+  useLayoutEffect(() => {
     const el = log.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages]);
@@ -458,7 +474,12 @@ function App() {
     vadTimer.current = window.setInterval(() => {
       analyser.getFloatTimeDomainData(samples);
       const now = performance.now();
-      if (rms(samples) >= silenceThreshold) {
+      const level = rms(samples);
+      // Written straight to the DOM: 20 updates a second must not re-render the log.
+      if (micFill.current) {
+        micFill.current.style.transform = `scaleX(${meterFill(level, silenceThreshold)})`;
+      }
+      if (level >= silenceThreshold) {
         heardSpeech = true;
         lastLoudAt = now;
       }
@@ -639,9 +660,11 @@ function App() {
 					))}
 					{messages.length === 0 && (
 						<p className="hint">
-							{chatModel
-								? `Replies are spoken with “${voiceName}”.`
-								: "No chat model selected — open settings to pick one."}
+							{lmUp === false
+								? "LM Studio is offline - readback only."
+								: chatModel
+									? `Replies are spoken with "${voiceName}".`
+									: "No chat model selected - open settings to pick one."}
 						</p>
 					)}
 				</div>
@@ -655,7 +678,19 @@ function App() {
 						<p className="dictation-status" aria-live="polite">
 							{recording ? (
 								<>
-									<span className="rec-dot" aria-hidden="true" /> Listening… pause to send
+									<span className="rec-dot" aria-hidden="true" /> Listening…
+									<span
+										className="mic-meter"
+										title={`Silence threshold: ${(silenceThreshold * 100).toFixed(1)}%`}
+										aria-hidden="true"
+									>
+										<span className="mic-fill" ref={micFill} />
+										<span
+											className="mic-threshold"
+											style={{ left: `${METER_THRESHOLD_PERCENT}%` }}
+										/>
+									</span>
+									pause to send
 								</>
 							) : (
 								<>
@@ -702,14 +737,16 @@ function App() {
 									!e.nativeEvent.isComposing
 								) {
 									e.preventDefault();
-									if (mode === "readback") readback();
+									if (lmUp === false || mode === "readback") readback();
 									else if (mode === "stream") sendText(draft, false);
 									else e.currentTarget.form?.requestSubmit();
 								}
 							}}
 							required
 						/>
-						<div className="actions">
+						<div className={`actions${lmUp === false ? " solo" : ""}`}>
+							{lmUp !== false && (
+								<>
 							<button
 								type="submit"
 								className={`fab send${mode === "chat" ? " active" : ""}`}
@@ -745,9 +782,11 @@ function App() {
 									<path d="M13 2 4 14h6l-1 8 9-12h-6z" />
 								</svg>
 							</button>
+								</>
+							)}
 							<button
 								type="button"
-								className={`fab readback${mode === "readback" ? " active" : ""}`}
+								className={`fab readback${lmUp === false || mode === "readback" ? " active" : ""}`}
 								aria-label={`Read back with ${engine === "pocket" ? "Pocket TTS" : "VoiceStudio"}`}
 								title={`Read back with ${engine === "pocket" ? "Pocket TTS" : "VoiceStudio"} - Enter uses the active mode`}
 								onClick={readback}
@@ -765,6 +804,8 @@ function App() {
 									<path d="M14 3.23v2.06a6.5 6.5 0 0 1 0 13.42v2.06a8.5 8.5 0 0 0 0-17.54z" />
 								</svg>
 							</button>
+							{lmUp !== false && (
+								<>
 							<button
 								type="button"
 								className={`fab dictation${dictating ? " active" : ""}${recording ? " recording" : ""}`}
@@ -784,6 +825,8 @@ function App() {
 									<path d="M19 11a7 7 0 0 1-14 0H3a9 9 0 0 0 8 8.94V23h2v-3.06A9 9 0 0 0 21 11h-2z" />
 								</svg>
 							</button>
+								</>
+							)}
 						</div>
 					</div>
 				</div>
@@ -884,7 +927,8 @@ function App() {
 										))}
 									</select>
 									<span className="calibration-info">
-										Starts with the app; the first launch downloads ~440 MB.
+										Bundled on Windows; on macOS run `pocket-tts serve`. The first
+										launch downloads ~440 MB.
 									</span>
 								</label>
 							)}

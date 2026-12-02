@@ -1,0 +1,335 @@
+{
+	"range": {
+		"from": 1767243600000,
+		"to": 1796184540518
+	},
+	"sessions": 35,
+	"subagents": 20,
+	"prompts": 366,
+	"steps": 5552,
+	"tokens": {
+		"input": 16124371,
+		"output": 1407532,
+		"reasoning": 1994614,
+		"cache": {
+			"read": 426868207,
+			"write": 0
+		}
+	},
+	"cost": 0,
+	"tools": {
+		"mode": "detail",
+		"totals": {
+			"calls": 6762,
+			"succeeded": 6609,
+			"failed": 153,
+			"unfinished": 0
+		},
+		"usage": [
+			{
+				"name": "shell",
+				"calls": 1971,
+				"succeeded": 1961,
+				"failed": 10,
+				"unfinished": 0,
+				"durationP50": 467
+			},
+			{
+				"name": "edit",
+				"calls": 1797,
+				"succeeded": 1679,
+				"failed": 118,
+				"unfinished": 0,
+				"durationP50": 17
+			},
+			{
+				"name": "read",
+				"calls": 1511,
+				"succeeded": 1503,
+				"failed": 8,
+				"unfinished": 0,
+				"durationP50": 10
+			},
+			{
+				"name": "execute",
+				"calls": 631,
+				"succeeded": 622,
+				"failed": 9,
+				"unfinished": 0,
+				"durationP50": 110
+			},
+			{
+				"name": "grep",
+				"calls": 382,
+				"succeeded": 381,
+				"failed": 1,
+				"unfinished": 0,
+				"durationP50": 40
+			},
+			{
+				"name": "write",
+				"calls": 274,
+				"succeeded": 273,
+				"failed": 1,
+				"unfinished": 0,
+				"durationP50": 11
+			},
+			{
+				"name": "glob",
+				"calls": 62,
+				"succeeded": 62,
+				"failed": 0,
+				"unfinished": 0,
+				"durationP50": 39
+			},
+			{
+				"name": "websearch",
+				"calls": 45,
+				"succeeded": 45,
+				"failed": 0,
+				"unfinished": 0,
+				"durationP50": 2492
+			},
+			{
+				"name": "webfetch",
+				"calls": 42,
+				"succeeded": 37,
+				"failed": 5,
+				"unfinished": 0,
+				"durationP50": 161.5
+			},
+			{
+				"name": "subagent",
+				"calls": 20,
+				"succeeded": 20,
+				"failed": 0,
+				"unfinished": 0,
+				"durationP50": 124814
+			},
+			{
+				"name": "skill",
+				"calls": 18,
+				"succeeded": 18,
+				"failed": 0,
+				"unfinished": 0,
+				"durationP50": 4
+			},
+			{
+				"name": "question",
+				"calls": 9,
+				"succeeded": 8,
+				"failed": 1,
+				"unfinished": 0,
+				"durationP50": 38661
+			}
+		]
+	},
+	"activeDays": 37,
+	"streak": 26,
+	"activity": [
+		{
+			"date": "2026-10-19",
+			"steps": 366
+		},
+		{
+			"date": "2026-10-20",
+			"steps": 301
+		},
+		{
+			"date": "2026-10-21",
+			"steps": 100
+		},
+		{
+			"date": "2026-10-22",
+			"steps": 200
+		},
+		{
+			"date": "2026-10-23",
+			"steps": 23
+		},
+		{
+			"date": "2026-10-24",
+			"steps": 28
+		},
+		{
+			"date": "2026-10-26",
+			"steps": 135
+		},
+		{
+			"date": "2026-10-27",
+			"steps": 244
+		},
+		{
+			"date": "2026-10-28",
+			"steps": 28
+		},
+		{
+			"date": "2026-10-31",
+			"steps": 58
+		},
+		{
+			"date": "2026-11-04",
+			"steps": 25
+		},
+		{
+			"date": "2026-11-06",
+			"steps": 20
+		},
+		{
+			"date": "2026-11-07",
+			"steps": 339
+		},
+		{
+			"date": "2026-11-08",
+			"steps": 345
+		},
+		{
+			"date": "2026-11-09",
+			"steps": 43
+		},
+		{
+			"date": "2026-11-10",
+			"steps": 318
+		},
+		{
+			"date": "2026-11-11",
+			"steps": 263
+		},
+		{
+			"date": "2026-11-12",
+			"steps": 95
+		},
+		{
+			"date": "2026-11-13",
+			"steps": 301
+		},
+		{
+			"date": "2026-11-14",
+			"steps": 57
+		},
+		{
+			"date": "2026-11-15",
+			"steps": 331
+		},
+		{
+			"date": "2026-11-16",
+			"steps": 276
+		},
+		{
+			"date": "2026-11-17",
+			"steps": 218
+		},
+		{
+			"date": "2026-11-18",
+			"steps": 116
+		},
+		{
+			"date": "2026-11-19",
+			"steps": 55
+		},
+		{
+			"date": "2026-11-20",
+			"steps": 32
+		},
+		{
+			"date": "2026-11-21",
+			"steps": 215
+		},
+		{
+			"date": "2026-11-22",
+			"steps": 97
+		},
+		{
+			"date": "2026-11-23",
+			"steps": 69
+		},
+		{
+			"date": "2026-11-24",
+			"steps": 70
+		},
+		{
+			"date": "2026-11-25",
+			"steps": 196
+		},
+		{
+			"date": "2026-11-26",
+			"steps": 11
+		},
+		{
+			"date": "2026-11-27",
+			"steps": 87
+		},
+		{
+			"date": "2026-11-28",
+			"steps": 2
+		},
+		{
+			"date": "2026-11-29",
+			"steps": 25
+		},
+		{
+			"date": "2026-11-30",
+			"steps": 249
+		},
+		{
+			"date": "2026-12-01",
+			"steps": 214
+		}
+	],
+	"models": [
+		{
+			"model": {
+				"id": "deepseek-v4.1-flash-free",
+				"providerID": "opencode",
+				"variant": "default"
+			},
+			"steps": 3074,
+			"tokens": {
+				"input": 8648170,
+				"output": 784042,
+				"reasoning": 1303817,
+				"cache": {
+					"read": 258694912,
+					"write": 0
+				}
+			},
+			"cost": 0
+		},
+		{
+			"model": {
+				"id": "big-pickle",
+				"providerID": "opencode",
+				"variant": "default"
+			},
+			"steps": 2477,
+			"tokens": {
+				"input": 7476201,
+				"output": 623490,
+				"reasoning": 690797,
+				"cache": {
+					"read": 168173295,
+					"write": 0
+				}
+			},
+			"cost": 0
+		},
+		{
+			"model": {
+				"id": "openai/gpt-oss-20b",
+				"providerID": "lmstudio",
+				"variant": "default"
+			},
+			"steps": 1,
+			"tokens": {
+				"input": 0,
+				"output": 0,
+				"reasoning": 0,
+				"cache": {
+					"read": 0,
+					"write": 0
+				}
+			},
+			"cost": 0
+		}
+	]
+}

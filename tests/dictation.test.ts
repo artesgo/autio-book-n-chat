@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { calibrateSilence, DEFAULT_SILENCE_THRESHOLD, rms } from "../src/dictation";
+import { calibrateSilence, DEFAULT_SILENCE_THRESHOLD, meterFill, rms } from "../src/dictation";
 
 test("rms measures signal level", () => {
   expect(rms(new Float32Array([0, 0, 0, 0]))).toBe(0);
@@ -17,4 +17,15 @@ test("calibration sits above the quiet floor and is clamped", () => {
   expect(calibrateSilence([0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.9])).toBeCloseTo(
     0.025,
   );
+});
+
+test("meter puts the threshold at one third and clamps the level", () => {
+  expect(meterFill(0, 0.02)).toBe(0);
+  expect(meterFill(0.02, 0.02)).toBeCloseTo(1 / 3);
+  expect(meterFill(0.04, 0.02)).toBeCloseTo(2 / 3);
+  expect(meterFill(0.06, 0.02)).toBe(1);
+  expect(meterFill(1, 0.02)).toBe(1);
+  expect(meterFill(-0.1, 0.02)).toBe(0);
+  // A missing threshold would otherwise divide by zero.
+  expect(meterFill(0.5, 0)).toBe(0);
 });
