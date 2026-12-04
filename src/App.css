@@ -157,6 +157,9 @@ button:disabled {
 
 .sentence {
   animation: sentence-in 0.3s ease;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.3rem;
 }
 
 .sentence + .sentence > p {
@@ -164,7 +167,39 @@ button:disabled {
 }
 
 .sentence > p {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
+}
+
+/* Hidden until the sentence is hovered or the button is keyboard-focused. */
+.sentence-play {
+  flex: 0 0 auto;
+  width: 1.4rem;
+  height: 1.4rem;
+  margin-top: 0.15rem;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  line-height: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sentence:hover .sentence-play,
+.sentence-play:focus-visible {
+  opacity: 0.7;
+  pointer-events: auto;
+}
+
+.sentence-play:hover {
+  opacity: 1;
+  background: rgba(127, 127, 127, 0.22);
 }
 
 /* Transform and opacity only: animating the row height reflows the log while
@@ -262,6 +297,45 @@ button:disabled {
   }
 }
 
+.cast {
+  margin: 0 0 0.4rem;
+  padding: 0 0.3rem;
+  font-size: 0.82rem;
+}
+
+.cast summary {
+  cursor: pointer;
+  opacity: 0.8;
+}
+
+.cast-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  max-height: 8rem;
+  padding-top: 0.4rem;
+  overflow-y: auto;
+}
+
+.cast-grid label {
+  flex: 1 1 8rem;
+  gap: 0.15rem;
+  min-width: 7rem;
+}
+
+.cast-grid select {
+  width: 100%;
+  padding: 0.25em 0.5em;
+  font-size: 0.85rem;
+  font-weight: 400;
+}
+
+.cast-hint {
+  margin: 0.35rem 0 0;
+  font-size: 0.78rem;
+  opacity: 0.65;
+}
+
 .calibrate {
   display: flex;
   flex-direction: column;
@@ -298,9 +372,12 @@ button:disabled {
   display: none;
 }
 
-.chatbox > .fab {
+.fab-menu {
   flex: 0 0 auto;
   align-self: flex-end;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
 }
 
 .actions {
@@ -410,6 +487,41 @@ button:disabled {
 .modal-head button {
   padding: 0.1em 0.6em;
   font-size: 1.4rem;
+  line-height: 1.2;
+}
+
+.character-list {
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.character-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.character-name {
+  flex: 1 1 6rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.character-list select {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.character-list button {
+  flex: 0 0 auto;
+  padding: 0.1em 0.5em;
+  font-size: 1.1rem;
   line-height: 1.2;
 }
 

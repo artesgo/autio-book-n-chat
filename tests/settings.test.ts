@@ -31,8 +31,41 @@ test("empty storage uses defaults", () => {
 });
 
 test("settings round-trip", () => {
-  saveSettings({ model: "tts-1", voice: "alice", chatModel: "qwen" });
-  expect(loadSettings()).toEqual({ model: "tts-1", voice: "alice", chatModel: "qwen" });
+  const characterVoices = {
+    alice: { names: ["Alice", "Al"], voice: "lola" },
+  };
+  saveSettings({
+    model: "tts-1",
+    voice: "alice",
+    chatModel: "qwen",
+    narratorVoice: "alba",
+    characterVoices,
+  });
+  expect(loadSettings()).toEqual({
+    model: "tts-1",
+    voice: "alice",
+    chatModel: "qwen",
+    narratorVoice: "alba",
+    characterVoices,
+  });
+});
+
+test("older character saves migrate to name lists", () => {
+  localStorage.setItem(
+    "voicestudio.settings",
+    JSON.stringify({
+      characterVoices: {
+        alice: "lola",
+        bob: { name: "Bob", voice: "ryan" },
+        carol: { names: ["Carol", "Caz"], voice: "alba" },
+      },
+    }),
+  );
+  expect(loadSettings().characterVoices).toEqual({
+    alice: { names: ["alice"], voice: "lola" },
+    bob: { names: ["Bob"], voice: "ryan" },
+    carol: { names: ["Carol", "Caz"], voice: "alba" },
+  });
 });
 
 test("corrupt settings are ignored", () => {

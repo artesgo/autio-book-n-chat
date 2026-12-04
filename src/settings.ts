@@ -1,11 +1,17 @@
 import { DEFAULT_SILENCE_THRESHOLD } from "./dictation";
 
+/** One character and the names that refer to it. `names[0]` is the label. */
+export type CharacterVoice = { names: string[]; voice: string };
+
 export type SavedSettings = {
   engine?: "voicestudio" | "pocket";
   model?: string;
   voice?: string;
   pocketVoice?: string;
   chatModel?: string;
+  narratorVoice?: string;
+  /** Keyed by lower-case character name. */
+  characterVoices?: Record<string, CharacterVoice>;
 };
 
 const SETTINGS_KEY = "voicestudio.settings";
@@ -14,7 +20,37 @@ const SILENCE_KEY = "voicestudio.silence";
 
 export function loadSettings(): SavedSettings {
   try {
-    return JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}");
+    const parsed = JSON.parse(
+      localStorage.getItem(SETTINGS_KEY) ?? "{}",
+    ) as Omit<SavedSettings, "characterVoices"> & {
+      // Older saves stored one name, or only the voice id, per character.
+      characterVoices?: Record<
+        string,
+        { names?: unknown; name?: string; voice: string } | string
+      >;
+    };
+    const { characterVoices: saved, ...rest } = parsed;
+    if (!saved) return rest;
+    const migrated: Record<string, CharacterVoice> = {};
+    for (const [key, value] of Object.entries(saved)) {
+      if (typeof value === "string") {
+        migrated[key] = { names: [key], voice: value };
+        continue;
+      }
+      if (!value || typeof value.voice !== "string") continue;
+      const names = Array.isArray(value.names)
+        ? value.names.filter(
+            (name): name is string => typeof name === "string" && !!name.trim(),
+          )
+        : typeof value.name === "string" && value.name
+          ? [value.name]
+          : [key];
+      migrated[key] = {
+        names: names.length ? names : [key],
+        voice: value.voice,
+      };
+    }
+    return { ...rest, characterVoices: migrated };
   } catch {
     return {};
   }

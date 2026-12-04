@@ -12,7 +12,7 @@ It talks to models running on your own machine: **LM Studio** for chat and
 | --- | --- | --- |
 | **Chat** | Streams a reply from LM Studio and speaks it sentence by sentence as it arrives. | LM Studio + a TTS engine |
 | **Stream** | Streams a reply as text only, no speech. | LM Studio |
-| **Readback** | Speaks the draft directly with the selected TTS engine, no LLM involved. | A TTS engine |
+| **Readback** | Speaks the draft directly with the selected TTS engine, no LLM involved. Characters in a pasted story can each get their own voice. | A TTS engine |
 
 The active mode is shown on the composer (the highlighted button) and is what
 `Enter` uses. `Shift+Enter` inserts a newline. The mode persists for the next
@@ -30,8 +30,12 @@ failing: chat and dictation buttons are hidden, and the hint line says
   the transcript never runs ahead of the voice.
 - Synthesis is queued one sentence at a time, in order, to avoid competing TTS
   requests.
-- Each assistant message gets a play/pause button that replays it from the
-  first sentence, plus a "N left" counter. Only one voice plays at a time.
+- Each assistant message gets a play/pause button, plus a "N left" counter.
+  Pausing stops at the current sentence and keeps the revealed text; play
+  resumes from there. Play on a finished message replays from the first
+  sentence, hides every sentence again and reuses the audio already generated,
+  with no new TTS request. Hovering a sentence shows a small play button that
+  resumes from that sentence. Only one voice plays at a time.
 - Spoken sentences grey out while the queue is playing and fade back when the
   message is fully read.
 - While a reply is being prepared or spoken, an animated VU meter marks the
@@ -82,6 +86,58 @@ to 1–20%. That threshold is stored and used for all later utterances, so fan
 hum and breathing do not count as speech. Without calibration the default is
 2%.
 
+### Story cast
+
+Paste a story into the message box and press readback. A **Story cast** panel
+appears above the composer with a narrator dropdown and one voice dropdown per
+speaking character. Characters are found in three ways:
+
+- `Name: text` labels the whole line to that character.
+- A quoted line with a dialogue tag goes to the name nearest the speech verb:
+  `"That's right," said Mark.` and `Mark said to David, "Hello."` both go to
+  Mark. Names inside the quote, such as David, are ignored.
+- A bare quote goes to the last character mentioned in the narration, or to the
+  previous speaker. `Mark walked in.` followed by `"Hello?"` casts Mark.
+
+```
+Mark walked into the room.
+"That's right," said Mark.
+"I'm alright, David," mumbled Mary.
+"Are you sure?"
+```
+
+The first two lines cast Mark, the third casts Mary, and the bare fourth line
+continues with Mary. Narration and dialogue tags keep the narrator voice; only
+the quoted part is synthesized with the character's voice. A character line or
+quote is generated as one clip, so a multi-sentence quote keeps its prosody and
+appears at once; narration is still split sentence by sentence.
+
+- Both straight (`"..."`) and curly (`“...”`) double quotes are supported.
+- Character names are matched case-insensitively, so `Alice:` and `ALICE:` share
+  one dropdown. The first spelling seen is shown.
+- A character can have several monikers (`Tomas`, `Smith`, `Engineer`). They
+  resolve to one character and one voice, and the cast list shows a single row
+  under the first name.
+- Saved monikers are also matched in narration, case-insensitively, so a line
+  like `the engineer awoke` followed by a quote casts that character even when
+  the text is lower-case. A moniker such as `the engineer` matches as a whole
+  phrase, not a substring of `engineering`.
+- Only characters who actually speak enter the cast list; a name that appears
+  only in narration gets a dropdown once a line is attributed to it.
+- Unassigned characters fall back to the narrator voice, and the narrator falls
+  back to the voice currently selected in Speech settings.
+- The narrator choice and character mappings persist in `localStorage`, so
+  reusing a name in a later story keeps its voice.
+- Mappings apply to the active engine and are ignored if that voice is not
+  offered by it; switching back restores them.
+
+The **Characters** button above the speech settings gear opens a panel for
+casting without a story: enter one or more comma-separated names (`Tomas, Smith,
+Engineer`), pick a voice and add them. The voice list is whichever engine is
+active (VoiceStudio or Pocket TTS), and any of the names speaks that character
+when it appears in a pasted story. Adding names to an existing character merges
+them into its list. Characters can be removed there too.
+
 ### Settings and persistence
 
 All preferences live in `localStorage`; messages and generated audio are
@@ -89,13 +145,13 @@ session-only and are lost when the window closes.
 
 | Key | Contents |
 | --- | --- |
-| `voicestudio.settings` | `engine`, `model`, `voice`, `pocketVoice`, `chatModel` |
+| `voicestudio.settings` | `engine`, `model`, `voice`, `pocketVoice`, `chatModel`, `narratorVoice`, `characterVoices` |
 | `voicestudio.volume` | Playback volume, clamped to 0–1 |
 | `voicestudio.silence` | Dictation RMS threshold |
 
-The settings dialog also contains volume, TTS input/preview, engine and voice
-selectors, and the silence calibration control. Corrupt or unparsable values
-fall back to defaults instead of crashing.
+The speech settings dialog also contains volume, TTS input/preview, engine and
+voice selectors, and the silence calibration control. Corrupt or unparsable
+values fall back to defaults instead of crashing.
 
 ## Architecture
 
@@ -124,6 +180,8 @@ side own the sidecar lifecycle, and keeps audio as raw bytes over IPC.
 | --- | --- |
 | `src/App.tsx` | All UI state: messages, modes, playback, dictation, settings dialog. |
 | `src/sentences.ts` | Incremental sentence splitter for the streaming reply. |
+| `src/story.ts` | Parses pasted stories into narrator and `Name:` character lines. |
+| `src/characters.ts` | Character monikers: alias lookup and merging name lists. |
 | `src/playback.ts` | Pure helpers for "sentences left", "sentence read" and "message read out". |
 | `src/dictation.ts` | RMS level measurement and silence-threshold calibration. |
 | `src/settings.ts` | Typed `localStorage` load/save helpers. |
@@ -175,8 +233,9 @@ pnpm build:windows    # Windows bundle
 ```
 
 Tests cover the pure logic: sentence splitting, playback helpers, RMS and
-calibration, settings persistence, SSE delta parsing, TTS model filtering and
-audio filename selection. The UI and the live services are exercised manually.
+calibration, settings persistence, story parsing, character monikers, SSE delta
+parsing, TTS model filtering and audio filename selection. The UI and the live
+services are exercised manually.
 
 ## Known limits
 
@@ -188,6 +247,12 @@ audio filename selection. The UI and the live services are exercised manually.
   playback.
 - The sentence splitter uses a small abbreviation list; acronyms such as
   `U.S.` still split.
+- Story speaker detection is a capitalized-name heuristic for names that are
+  not saved: unsaved names must be capitalized, a multi-word name in narration is
+  tracked by its last word, and unusual capitalized words such as place names
+  can be mistaken for people. Saved monikers are matched case-insensitively.
+- Only double-quoted dialogue is cast. Single quotes, quotes spanning lines and
+  screenplay-style names on their own line are read as narration.
 - The window opens at 800×600 and is freely resizable. Theming follows the OS
   color scheme; there is no manual light/dark toggle.
 
@@ -197,3 +262,5 @@ audio filename selection. The UI and the live services are exercised manually.
 - [0002 — Ship two TTS engines behind one synthesis path](docs/adr/0002-dual-tts-engines.md)
 - [0003 — Stream chat as sentences and reveal text when audio starts](docs/adr/0003-sentence-streaming-and-audio-gated-reveal.md)
 - [0004 — Calibrated voice-activity dictation](docs/adr/0004-calibrated-vad-dictation.md)
+- [0005 — Cast characters from explicit Name: lines](docs/adr/0005-character-casting-from-name-lines.md)
+- [0006 — Infer speakers from dialogue tags and recent mentions](docs/adr/0006-infer-speakers-from-tags-and-mentions.md)
