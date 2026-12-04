@@ -1,5 +1,10 @@
 import { expect, test } from "vitest";
-import { readOut, sentenceRead, sentencesLeft } from "../src/playback";
+import {
+  holdsPlayback,
+  readOut,
+  sentenceRead,
+  sentencesLeft,
+} from "../src/playback";
 
 const msg = (count: number, revealed = count) => ({
   sentences: Array.from({ length: count }, (_, k) => ({ text: `s${k}`, url: "" })),
@@ -39,4 +44,13 @@ test("read out needs every sentence revealed and nothing still arriving", () => 
   expect(readOut(msg(2), 0, { msg: 0, index: 2 }, false, 0)).toBe(true);
   // An older, fully revealed message is done even while another plays.
   expect(readOut(msg(2), 0, { msg: 1, index: 0 }, true, 1)).toBe(true);
+});
+
+test("a reply keeps playback while streaming or waiting on TTS", () => {
+  expect(holdsPlayback(null, 0, false, 0)).toBe(false);
+  expect(holdsPlayback({ msg: 0, index: 0 }, 0, true, 0)).toBe(true);
+  expect(holdsPlayback({ msg: 0, index: 0 }, 0, false, 2)).toBe(true);
+  expect(holdsPlayback({ msg: 0, index: 0 }, 2, false, 0)).toBe(true);
+  // Last sentence played and nothing pending: the next send may take over.
+  expect(holdsPlayback({ msg: 0, index: 2 }, 2, false, 0)).toBe(false);
 });

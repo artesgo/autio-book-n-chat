@@ -39,7 +39,11 @@ failing: chat and dictation buttons are hidden, and the hint line says
 - Spoken sentences grey out while the queue is playing and fade back when the
   message is fully read.
 - While a reply is being prepared or spoken, an animated VU meter marks the
-  message that is still working.
+  message that is still working. If several replies are waiting on speech at
+  once, each of them shows its own meter.
+- Playback stays with the first reply that started; a newer send does not cut it
+  off. The later reply keeps its generated audio and can be played from its
+  message controls.
 
 ### Two TTS engines
 
@@ -98,6 +102,10 @@ speaking character. Characters are found in three ways:
   Mark. Names inside the quote, such as David, are ignored.
 - A bare quote goes to the last character mentioned in the narration, or to the
   previous speaker. `Mark walked in.` followed by `"Hello?"` casts Mark.
+- Consecutive unattributed quotes alternate between the last two mentioned
+  characters, so a back-and-forth exchange needs no dialogue tags. With
+  `Tomas and Smith argued.` the first quote is Smith, the second Tomas, and so
+  on; a tagged quote hands the next reply to the other character.
 
 ```
 Mark walked into the room.
@@ -190,7 +198,7 @@ side own the sidecar lifecycle, and keeps audio as raw bytes over IPC.
 
 | Command | Purpose |
 | --- | --- |
-| `list_lm_models` | Lists LM Studio models; also used as the 5 s health poll. |
+| `list_lm_models` | Lists LM Studio models at startup; also the initial health check. |
 | `warm_lm` | One-token request so the first reply does not pay the model load cost. |
 | `chat_completion_stream` | Streams visible SSE deltas over a Tauri channel; injects the "short spoken replies" system prompt. |
 | `list_tts_models` | Lists VoiceStudio models filtered to `kind: "tts"`. |
@@ -218,8 +226,9 @@ is documented in [ADR 0003](docs/adr/0003-sentence-streaming-and-audio-gated-rev
   transcription. Dictation is unavailable without it.
 - **Pocket TTS** only if that engine is selected.
 
-The app polls LM Studio every 5 s. Services can be started after the app; the
-UI recovers on the next poll.
+LM Studio is checked once when the app starts. If a chat request later fails to
+reach it, the UI switches to readback-only until the app is restarted. VoiceStudio
+is also checked at startup.
 
 ## Development
 
@@ -231,6 +240,21 @@ cargo test --manifest-path src-tauri/Cargo.toml   # Rust unit tests
 pnpm tauri build      # production bundle
 pnpm build:windows    # Windows bundle
 ```
+
+## Releases
+
+Push a `v*` tag to build and publish the desktop bundles:
+
+```bash
+# bump the version in package.json, src-tauri/tauri.conf.json and src-tauri/Cargo.toml
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+`.github/workflows/release.yml` builds Windows, Linux and both macOS
+architectures, runs the frontend tests, and uploads the installers to a GitHub
+Release named after the tag. A manual run from the Actions tab builds the
+bundles without creating a release.
 
 Tests cover the pure logic: sentence splitting, playback helpers, RMS and
 calibration, settings persistence, story parsing, character monikers, SSE delta
@@ -251,6 +275,8 @@ services are exercised manually.
   not saved: unsaved names must be capitalized, a multi-word name in narration is
   tracked by its last word, and unusual capitalized words such as place names
   can be mistaken for people. Saved monikers are matched case-insensitively.
+- Unattributed dialogue alternates between the last two mentioned characters;
+  with three or more people in a scene it can pick the wrong reply.
 - Only double-quoted dialogue is cast. Single quotes, quotes spanning lines and
   screenplay-style names on their own line are read as narration.
 - The window opens at 800×600 and is freely resizable. Theming follows the OS

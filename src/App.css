@@ -57,6 +57,13 @@ body,
   width: 100%;
 }
 
+.log-wrap {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
 label {
   display: flex;
   flex-direction: column;
@@ -120,6 +127,17 @@ button:disabled {
 
 .log::-webkit-scrollbar {
   display: none;
+}
+
+.jump-recent {
+  position: absolute;
+  bottom: 0.75rem;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.35em 0.9em;
+  font-size: 0.82rem;
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
 /* A short conversation hugs the bottom; the auto margin collapses to zero

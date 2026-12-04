@@ -70,6 +70,10 @@ type Segment = { text: string; quoted: boolean };
 
 type AliasTable = { pattern: RegExp; display: Map<string, string> };
 
+function sameName(a: string | null, b: string | null): boolean {
+  return !!a && !!b && a.toLowerCase() === b.toLowerCase();
+}
+
 // Case-insensitive whole-name matcher for the monikers saved in settings, so
 // narration like "the engineer" can name a character written lower-case.
 function aliasTable(names: string[]): AliasTable | null {
@@ -145,7 +149,11 @@ function mentions(
 
 // Finds the speaker named by a dialogue tag: the name nearest a speech verb,
 // otherwise the first name after the closing quote or the last name before it.
-function attributionName(line: string, aliases: AliasTable | null): string | null {
+function attributionName(
+  line: string,
+  aliases: AliasTable | null,
+  latest: string | null,
+): string | null {
   const outside = line.replace(QUOTED, (quote) => " ".repeat(quote.length));
 
   const open = line.search(/["“]/);
@@ -153,10 +161,10 @@ function attributionName(line: string, aliases: AliasTable | null): string | nul
   const pronoun = PRONOUN_TAG.exec(outside);
   if (pronoun) {
     // A pronoun tag points back at the latest mention. A name earlier in the
-    // same sentence is that mention; otherwise let the caller keep `latest`.
+    // same sentence is that mention; otherwise fall back to the caller's latest.
     const before = mentions(outside.slice(0, pronoun.index), aliases);
     if (before.length) return before[before.length - 1].name;
-    return null;
+    return latest;
   }
 
   const verb = SPEECH_VERB.exec(outside);
@@ -172,6 +180,10 @@ function attributionName(line: string, aliases: AliasTable | null): string | nul
     }
     if (best) return best.name;
   }
+
+  // Positional fallbacks only make sense for a single quote; with several, the
+  // quotes alternate between the last two mentions instead.
+  if ((line.match(QUOTED)?.length ?? 0) > 1) return null;
 
   const close = Math.max(line.lastIndexOf('"'), line.lastIndexOf("”"));
   if (close >= 0) {
@@ -189,13 +201,16 @@ function attributionName(line: string, aliases: AliasTable | null): string | nul
 
 // Splits pasted prose into narrator and character lines. Explicit `Name:` lines
 // win; quoted lines use a dialogue tag or the last character mentioned; other
-// lines are narration and update that latest mention.
+// lines are narration and update that latest mention. Consecutive unattributed
+// quotes alternate between the last two mentioned characters.
 export function parseStory(text: string, monikers: string[] = []): Story {
   const aliases = aliasTable(monikers);
   const lines: StoryLine[] = [];
   const characters: string[] = [];
   const seen = new Set<string>();
   let latest: string | null = null;
+  let previous: string | null = null;
+  let replyExpected = false;
 
   const addCharacter = (name: string) => {
     const key = name.toLowerCase();
@@ -205,11 +220,31 @@ export function parseStory(text: string, monikers: string[] = []): Story {
     }
   };
 
-  // Narration names update the latest mention but do not speak on their own,
+  // Keep the two most recent distinct mentions, most recent in `latest`.
+  const remember = (name: string) => {
+    if (latest?.toLowerCase() === name.toLowerCase()) return;
+    previous = latest;
+    latest = name;
+  };
+
+  // Narration names update the mention history but do not speak on their own,
   // so they join the cast only once a line is attributed to them.
   const rememberMentions = (body: string) => {
     const found = mentions(body, aliases);
-    if (found.length) latest = found[found.length - 1].name;
+    if (!found.length) return;
+    for (const mention of found) remember(mention.name);
+    replyExpected = false;
+  };
+
+  // First unattributed quote takes the latest mention, later ones take the
+  // other of the last two, so an exchange keeps alternating.
+  const unattributedSpeaker = (): string | null => {
+    const speaker = replyExpected && previous ? previous : latest;
+    if (speaker) {
+      remember(speaker);
+      replyExpected = true;
+    }
+    return speaker;
   };
 
   for (const raw of text.split(/\r?\n/)) {
@@ -230,21 +265,24 @@ export function parseStory(text: string, monikers: string[] = []): Story {
       const body = match[2].trim();
       lines.push({ speaker: name, text: body });
       addCharacter(name);
-      latest = name;
+      remember(name);
+      replyExpected = false;
       continue;
     }
 
     const parts = segments(line);
     if (parts.some((part) => part.quoted)) {
-      const speaker: string | null = attributionName(line, aliases) ?? latest;
-      if (speaker) {
-        addCharacter(speaker);
-        latest = speaker;
-      }
+      const tagged = attributionName(line, aliases, latest);
       for (const part of parts) {
         const body = part.text.trim();
         if (!body) continue;
         if (part.quoted) {
+          const speaker = tagged ?? unattributedSpeaker();
+          if (tagged) {
+            remember(tagged);
+            replyExpected = true;
+          }
+          if (speaker) addCharacter(speaker);
           lines.push({ speaker, text: body });
           continue;
         }
@@ -252,6 +290,9 @@ export function parseStory(text: string, monikers: string[] = []): Story {
         lines.push({ speaker: null, text: body });
         rememberMentions(body);
       }
+      // A trailing "said Tomas" re-mentions the speaker, so the next bare quote
+      // is the other character rather than the same one.
+      if (tagged && sameName(latest, tagged)) replyExpected = true;
       continue;
     }
 

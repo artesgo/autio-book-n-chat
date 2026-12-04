@@ -32,3 +32,17 @@ export function readOut(
   if (playback?.msg !== i) return true;
   return playback.index >= n && !busy && ttsBusy === 0;
 }
+
+// A reply keeps the floor while it is streaming, waiting on TTS, or has
+// sentences left to play.
+export function holdsPlayback(
+  playback: Playback | null,
+  sentenceCount: number,
+  streaming: boolean,
+  pendingTts: number,
+) {
+  return (
+    playback !== null &&
+    (streaming || pendingTts > 0 || playback.index < sentenceCount)
+  );
+}

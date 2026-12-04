@@ -143,6 +143,40 @@ test("unattributed quotes continue the last speaker", () => {
   expect(story.lines.map((l) => l.speaker)).toEqual(["Mark", null, "Mark"]);
 });
 
+test("unattributed quotes alternate between the last two mentions", () => {
+  const story = parseStory(
+    'Tomas and Smith argued.\n"Hello?"\n"Continent."\n"And you?"',
+  );
+  expect(
+    story.lines.filter((l) => l.text.startsWith('"')).map((l) => l.speaker),
+  ).toEqual(["Smith", "Tomas", "Smith"]);
+});
+
+test("multiple unattributed quotes on one line alternate", () => {
+  const story = parseStory('Tomas and Smith argued. "Hello?" "Continent."');
+  expect(
+    story.lines.filter((l) => l.text.startsWith('"')).map((l) => l.speaker),
+  ).toEqual(["Smith", "Tomas"]);
+});
+
+test("a tagged quote hands the next unattributed reply to the other mention", () => {
+  const story = parseStory(
+    'Tomas met Smith.\n"Hello," said Tomas.\n"Hi."',
+  );
+  expect(
+    story.lines.filter((l) => l.text.startsWith('"')).map((l) => l.speaker),
+  ).toEqual(["Tomas", "Smith"]);
+});
+
+test("a pronoun tag does not consume the other mention", () => {
+  const story = parseStory(
+    'Tomas and Smith talked.\n"Hello," she said.\n"Hi."',
+  );
+  expect(
+    story.lines.filter((l) => l.text.startsWith('"')).map((l) => l.speaker),
+  ).toEqual(["Smith", "Tomas"]);
+});
+
 test("a bare quote without anyone mentioned stays narration", () => {
   expect(parseStory('"Hello?"')).toEqual({
     lines: [{ speaker: null, text: '"Hello?"' }],

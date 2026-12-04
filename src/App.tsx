@@ -9,6 +9,7 @@ import {
   rms,
 } from "./dictation";
 import {
+  holdsPlayback,
   readOut,
   sentenceRead,
   sentencesLeft,
@@ -110,6 +111,8 @@ function App() {
 	const [busy, setBusy] = useState(false);
 	const [volume, setVolume] = useState(loadVolume);
 	const [ttsBusy, setTtsBusy] = useState(0);
+	const [pendingTts, setPendingTts] = useState<Record<number, number>>({});
+	const [streaming, setStreaming] = useState<number[]>([]);
 
 	const [lmModels, setLmModels] = useState<string[]>([]);
 	const [chatModel, setChatModel] = useState(
@@ -130,6 +133,7 @@ function App() {
 	);
 	const [playback, setPlayback] = useState<Playback | null>(null);
 	const [paused, setPaused] = useState(false);
+	const [atBottom, setAtBottom] = useState(true);
 	const [mode, setMode] = useState<"chat" | "stream" | "readback">("chat");
 	const [recording, setRecording] = useState(false);
 	const [transcribing, setTranscribing] = useState(false);
@@ -153,7 +157,7 @@ function App() {
 	const messagesRef = useRef(messages);
 
 	useEffect(() => {
-		// LM Studio can come and go, so poll the port instead of assuming it at launch.
+		// Check LM Studio once at launch; a later chat failure marks it offline.
 		const checkLm = () =>
 			invoke<string[]>("list_lm_models")
 				.then((list) => {
@@ -184,8 +188,6 @@ function App() {
 			})
 			.catch(() => {});
 		checkLm();
-		const timer = setInterval(checkLm, 5000);
-		return () => clearInterval(timer);
 	}, []);
 
 	useEffect(() => {
@@ -208,12 +210,23 @@ function App() {
 		[],
 	);
 
-	// Before paint, so a sentence that appeared at the bottom never flickers
-	// half-visible while the list re-anchors.
+	// Follow new output only while the reader is already at the bottom.
 	useLayoutEffect(() => {
 		const el = log.current;
-		if (el) el.scrollTop = el.scrollHeight;
-	}, [messages]);
+		if (el && atBottom) el.scrollTop = el.scrollHeight;
+	}, [messages, atBottom]);
+
+	function onLogScroll() {
+		const el = log.current;
+		if (el) setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 24);
+	}
+
+	function scrollToRecent() {
+		const el = log.current;
+		if (!el) return;
+		el.scrollTop = el.scrollHeight;
+		setAtBottom(true);
+	}
 
 	useEffect(() => {
 		if (!settingsOpen && !charactersOpen) return;
@@ -341,6 +354,7 @@ function App() {
 	// One TTS request at a time, in sentence order. Each sentence is stored with
 	// its audio; the bubble reveals its text when that audio starts playing.
 	function enqueueSpeech(msg: number, sentence: string, voiceOverride?: string) {
+		setPendingTts((old) => ({ ...old, [msg]: (old[msg] ?? 0) + 1 }));
 		ttsQueue.current = ttsQueue.current.then(async () => {
 			let url: string | null = null;
 			try {
@@ -362,6 +376,13 @@ function App() {
 						: m,
 				),
 			);
+			setPendingTts((old) => {
+				const left = (old[msg] ?? 1) - 1;
+				const next = { ...old };
+				if (left > 0) next[msg] = left;
+				else delete next[msg];
+				return next;
+			});
 		});
 	}
 
@@ -402,14 +423,31 @@ function App() {
 			{ role: "user", content },
 		];
 		const at = thread.length; // index of the assistant message in the new list
-		setMessages([...thread, { role: "assistant", content: "" }]);
+		const nextMessages: ChatMessage[] = [
+			...thread,
+			{ role: "assistant", content: "" },
+		];
+		// Keep the ref current so a second send in the same tick does not drop this reply.
+		messagesRef.current = nextMessages;
+		setMessages(nextMessages);
 		setDraft("");
 		setBusy(true);
+		setStreaming((old) => [...old, at]);
 		setError("");
 		if (speak) {
-			setPlayback({ msg: at, index: 0 }); // speak this reply as it streams
-			setPaused(false);
-			modalClip.current?.pause();
+			// If an earlier reply is still streaming or waiting on TTS, let it keep
+			// the floor instead of jumping to the newest message.
+			const playbackActive = holdsPlayback(
+				playback,
+				playback ? (messages[playback.msg]?.sentences?.length ?? 0) : 0,
+				playback ? streaming.includes(playback.msg) : false,
+				playback ? (pendingTts[playback.msg] ?? 0) : 0,
+			);
+			if (!playbackActive) {
+				setPlayback({ msg: at, index: 0 }); // speak this reply as it streams
+				setPaused(false);
+				modalClip.current?.pause();
+			}
 		}
 		// Readbacks are local speech, not part of the conversation sent to LM Studio.
 		const history = thread.filter((m) => !m.readback);
@@ -448,12 +486,15 @@ function App() {
 				onEvent: channel,
 			});
 		} catch (err) {
+			// An HTTP error means LM Studio answered; anything else means it went away.
+			if (!String(err).startsWith("LM Studio error ")) setLmUp(false);
 			if (!full) {
 				setMessages((old) => old.slice(0, at));
-				if (speak) setPlayback(null);
+				if (speak) setPlayback((p) => (p?.msg === at ? null : p));
 			}
 			setError(String(err));
 		} finally {
+			setStreaming((old) => old.filter((i) => i !== at));
 			setBusy(false);
 		}
 	}
@@ -678,6 +719,8 @@ function App() {
 			? pocketVoice
 			: (voices.find((v) => v.voice_id === voice)?.name ?? voice);
 	const isSpeaking = (i: number) => playback?.msg === i && !!clip && !paused;
+	const isLoading = (i: number) =>
+		streaming.includes(i) || (pendingTts[i] ?? 0) > 0;
 
 	// Readback casting: the narrator is the default voice, and unassigned
 	// characters speak with it until another voice is picked.
@@ -725,7 +768,8 @@ function App() {
 			<h1>VoiceStudio</h1>
 
 			<form className="chat" onSubmit={send}>
-				<div className="log" ref={log}>
+				<div className="log-wrap">
+					<div className="log" ref={log} onScroll={onLogScroll}>
 					{messages.map((m, i) => (
 						<div
 							key={i}
@@ -767,14 +811,13 @@ function App() {
 										</div>
 									))
 								) : (
-									<p className={busy || ttsBusy > 0 ? "reading" : ""}>
+									<p className={isLoading(i) ? "reading" : ""}>
 										{m.content}
 									</p>
 								)}
 							</div>
 							{m.role === "assistant" &&
-							(m.sentences?.length ||
-								(i === messages.length - 1 && (busy || ttsBusy > 0))) ? (
+							(m.sentences?.length || isLoading(i)) ? (
 								<div className="msg-foot">
 									{m.sentences?.length ? (
 										<button
@@ -812,7 +855,7 @@ function App() {
 											{sentencesLeft(m, i, playback)} left
 										</span>
 									) : null}
-									{i === messages.length - 1 && (busy || ttsBusy > 0) ? (
+									{isLoading(i) ? (
 										<DecibelMeter
 											label={
 												engine === "pocket"
@@ -833,6 +876,16 @@ function App() {
 									? `Replies are spoken with "${voiceName}".`
 									: "No chat model selected - open settings to pick one."}
 						</p>
+					)}
+					</div>
+					{!atBottom && (
+						<button
+							type="button"
+							className="jump-recent"
+							onClick={scrollToRecent}
+						>
+							Go to recent
+						</button>
 					)}
 				</div>
 

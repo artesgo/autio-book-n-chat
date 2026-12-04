@@ -29,8 +29,9 @@ Parse quoted dialogue out of prose and attribute it to one speaker per line.
   name before the opening quote is used. This catches `"Hi." Mark smiled.` and
   `Alice walked in. "Hi."`.
 - If the line names nobody, it goes to the last character mentioned in the
-  narration or to the previous speaker. A bare `"Are you sure?"` continues the
-  conversation.
+  narration. Consecutive unattributed quotes alternate between the last two
+  mentioned characters, so a back-and-forth exchange needs no tags. A tagged
+  quote hands the next unattributed reply to the other character.
 - Name candidates are capitalised words that are not common sentence starters,
   pronouns, auxiliaries, contractions or titles. Word-boundary guards keep path
   segments and URLs out.
@@ -57,6 +58,8 @@ Parse quoted dialogue out of prose and attribute it to one speaker per line.
 - Multi-word names in narration are tracked by their last word; only the tag
   path understands multi-word names.
 - Quotes spanning multiple lines and single-quoted dialogue are not parsed.
+- Alternation assumes the two most recently mentioned characters are the two
+  speakers; a third character in the scene can be cast into the exchange.
 - A quote with no tag and no recent name stays with the narrator, which may be
   wrong, but is the only safe fallback.
 
