@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "build:windows": "pnpm tauri build",
     "test": "vitest run",
+    "spec": "node scripts/test-spec.mjs",
     "preview": "vite preview",
     "tauri": "tauri"
   },

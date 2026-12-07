@@ -124,6 +124,43 @@ async fn warmup() -> Result<(), String> {
     Ok(())
 }
 
+// Loads each chosen voice so its first real sentence doesn't pay the model
+// load. A voice is only loaded by using it, so this sends one tiny synthesis
+// request per voice and discards the audio. One bad voice does not stop the rest.
+#[tauri::command]
+async fn warm_voices(model: String, voices: Vec<String>) -> Result<(), String> {
+    let client = reqwest::Client::new();
+    let mut first_error: Option<String> = None;
+    for voice in voices {
+        let result = client
+            .post(format!("{VOICESTUDIO_URL}/audio/speech"))
+            .timeout(Duration::from_secs(120))
+            .json(&serde_json::json!({
+                "model": model,
+                "voice": voice,
+                "input": "Ready.",
+                "response_format": "wav",
+            }))
+            .send()
+            .await;
+        match result {
+            Ok(response) if response.status().is_success() => {}
+            Ok(response) => {
+                first_error.get_or_insert_with(|| {
+                    format!("VoiceStudio rejected the warm-up: {}", response.status())
+                });
+            }
+            Err(err) => {
+                first_error.get_or_insert(format!("VoiceStudio unreachable: {err}"));
+            }
+        }
+    }
+    match first_error {
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
+}
+
 // Loads the chat model the same way, with a one-token request.
 #[tauri::command]
 async fn warm_lm(model: String) -> Result<(), String> {
@@ -300,6 +337,43 @@ async fn wav_bytes(
     Ok(tauri::ipc::Response::new(wav.to_vec()))
 }
 
+// Native save dialog + write, so the exported JSON lands wherever the user
+// picks on every platform. Returns the saved path, or None if cancelled.
+#[tauri::command]
+async fn save_session(app: tauri::AppHandle, contents: String) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("VoiceStudio session", &["json"])
+        .set_file_name("voicestudio-session.json")
+        .blocking_save_file();
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&path, contents).map_err(|e| format!("Could not save the session: {e}"))?;
+    Ok(Some(path.display().to_string()))
+}
+
+// Native open dialog + read. Returns the file text, or None if cancelled.
+#[tauri::command]
+async fn load_session(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("VoiceStudio session", &["json"])
+        .blocking_pick_file();
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    std::fs::read_to_string(&path)
+        .map(Some)
+        .map_err(|e| format!("Could not read the session: {e}"))
+}
+
 // Returns the raw WAV bytes; the frontend turns them into a Blob and plays them.
 #[tauri::command]
 async fn synthesize_speech(
@@ -433,6 +507,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
         .on_permission_request(|_, kind| match kind {
             tauri::webview::PermissionKind::Microphone => tauri::webview::PermissionResponse::Allow,
             _ => tauri::webview::PermissionResponse::Default,
@@ -450,7 +525,10 @@ pub fn run() {
             list_lm_models,
             chat_completion_stream,
             warmup,
-            warm_lm
+            warm_lm,
+            warm_voices,
+            save_session,
+            load_session
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

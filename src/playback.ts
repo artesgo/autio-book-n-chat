@@ -2,6 +2,29 @@ export type Playback = { msg: number; index: number };
 
 type MessageLike = { sentences?: readonly unknown[]; revealed?: number };
 
+type SentenceText = { text: string };
+type TranscriptLike = readonly { sentences?: readonly SentenceText[] }[];
+export type Progress = { text: string; msg: number; index: number };
+
+// Finds the sentence that was playing last time, so an imported session can
+// resume there. The saved position wins when it still holds that text;
+// otherwise the text is searched in reading order.
+export function findSentence(
+  messages: TranscriptLike,
+  progress: Progress | null,
+): Playback | null {
+  if (!progress) return null;
+  if (messages[progress.msg]?.sentences?.[progress.index]?.text === progress.text)
+    return { msg: progress.msg, index: progress.index };
+  for (let msg = 0; msg < messages.length; msg++) {
+    const sentences = messages[msg].sentences ?? [];
+    for (let index = 0; index < sentences.length; index++) {
+      if (sentences[index].text === progress.text) return { msg, index };
+    }
+  }
+  return null;
+}
+
 // Sentences of message i not played yet.
 export function sentencesLeft(m: MessageLike | undefined, i: number, playback: Playback | null) {
   return playback?.msg === i ? Math.max(0, (m?.sentences?.length ?? 0) - playback.index - 1) : 0;

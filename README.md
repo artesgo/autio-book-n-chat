@@ -32,10 +32,14 @@ failing: chat and dictation buttons are hidden, and the hint line says
   requests.
 - Each assistant message gets a play/pause button, plus a "N left" counter.
   Pausing stops at the current sentence and keeps the revealed text; play
-  resumes from there. Play on a finished message replays from the first
-  sentence, hides every sentence again and reuses the audio already generated,
-  with no new TTS request. Hovering a sentence shows a small play button that
-  resumes from that sentence. Only one voice plays at a time.
+  resumes from there and keeps anything still queued hidden until it is spoken.
+  Play on a finished message replays from the first sentence, hides every
+  sentence again and reuses the audio already generated, with no new TTS
+  request. Hovering a sentence shows a small play button that resumes from that
+  sentence, hiding the ones after it. A chevron button on a message with hidden
+  sentences reveals all of them so you can scan the reply and pick a sentence to
+  play from; playing from there hides the rest again. Only one voice plays at a
+  time.
 - Spoken sentences grey out while the queue is playing and fade back when the
   message is fully read.
 - While a reply is being prepared or spoken, an animated VU meter marks the
@@ -44,6 +48,32 @@ failing: chat and dictation buttons are hidden, and the hint line says
 - Playback stays with the first reply that started; a newer send does not cut it
   off. The later reply keeps its generated audio and can be played from its
   message controls.
+
+### Session export and import
+
+`Export` in the header opens a native save dialog and writes the whole
+transcript, plus every generated audio clip, to a single `.json` file. `Import`
+opens a native file picker and reads that file back: messages, roles, readback
+flags and sentence order are restored, and each clip is turned back into a
+playable audio URL, so a re-imported session replays without calling any TTS
+service again.
+
+- The file is `{ format: "voicestudio-session", version, exportedAt, messages }`.
+  Each sentence stores its text, its WAV bytes as base64 (`audio: null` when
+  synthesis had failed), and the reader's first moniker when a cast character
+  spoke it.
+- Import replaces the current transcript after a confirmation. It is refused
+  while a reply is streaming or TTS is still running.
+- Unknown formats, newer versions and malformed messages are rejected with a
+  readable error instead of a partial load.
+- The app remembers the sentence that was last playing (`voicestudio.progress`).
+  If an imported session still contains that sentence, the transcript opens at
+  it, paused, with the earlier sentences greyed. Sentences still queued behind
+  it stay hidden, exactly like a fresh reply, and the message shows how many are
+  left; they appear only as they are spoken. The saved position is tried first,
+  then the sentence text is searched in reading order.
+- Audio is inlined as base64, so the file is roughly a third larger than the raw
+  WAVs and a long, fully spoken session makes a large file.
 
 ### Two TTS engines
 
@@ -63,6 +93,21 @@ German, Italian, Portuguese and Spanish. The first launch downloads roughly
 The engine is chosen in Speech settings; both are exposed through the same
 `synthesize` path in the frontend, so message playback and readback work
 identically with either.
+
+### Voice pre-load
+
+Speech settings has a **Pre-load on launch** list of the VoiceStudio voices.
+On the next start, once VoiceStudio's voice list arrives, the app sends one
+short synthesis request per selected voice and throws the audio away. A voice
+is only loaded by being used, so this is what makes its first real sentence
+instant instead of paying the model-load cost mid-reply.
+
+- The work runs once at launch, only when the active engine is VoiceStudio and
+  the chosen voices still exist in the list. Selecting none disables it.
+- A pill in the header reads "Warming voices…" while it runs, then "Voices
+  ready", which fades after 8 seconds. If a request fails the pill says "Voice
+  pre-load failed"; one bad voice does not stop the others.
+- Pre-load is best-effort: a failure never blocks chat or readback.
 
 ### Dictation
 
@@ -121,17 +166,39 @@ quote is generated as one clip, so a multi-sentence quote keeps its prosody and
 appears at once; narration is still split sentence by sentence.
 
 - Both straight (`"..."`) and curly (`“...”`) double quotes are supported.
-- Character names are matched case-insensitively, so `Alice:` and `ALICE:` share
-  one dropdown. The first spelling seen is shown.
+- Character names are matched ignoring case, spaces and punctuation, so
+  `Alice Smith`, `Alice-Smith` and `alice smith` are one character. The first
+  spelling seen is shown.
 - A character can have several monikers (`Tomas`, `Smith`, `Engineer`). They
   resolve to one character and one voice, and the cast list shows a single row
-  under the first name.
-- Saved monikers are also matched in narration, case-insensitively, so a line
-  like `the engineer awoke` followed by a quote casts that character even when
-  the text is lower-case. A moniker such as `the engineer` matches as a whole
-  phrase, not a substring of `engineering`.
-- Only characters who actually speak enter the cast list; a name that appears
-  only in narration gets a dropdown once a line is attributed to it.
+  under the first name. When the story uses a specific moniker, that row is
+  labelled with the moniker actually used, so a mention of `Engineer` is not
+  shown as an unrelated alias such as `Richmond`.
+- Saved monikers are also matched in narration, ignoring case and punctuation,
+  so a line like `the engineer awoke` or `said the engineer,` followed by a quote
+  casts that character even when the text is lower-case. A moniker such as
+  `the engineer` matches as a whole phrase, not a substring of `engineering`.
+  Punctuation in a moniker is optional in the text, so `Dr. Smith` also matches
+  `Dr Smith`.
+- A lowercase role in a dialogue tag (`said the engineer`, `asked the doctor`)
+  names the speaker even when no moniker is saved. A leading `the`/`a`/`an` is
+  ignored when resolving that name, so it still finds a character saved as
+  `Engineer`.
+- Inline mentions have priority: a name or moniker in the quote's line beats both
+  the pronoun's referent and any character mentioned in an earlier paragraph. A
+  name after a pronoun tag (`she said to Mark`) is treated as the addressee, not
+  the speaker. After a tagged quote, the next bare quote is handed to the other
+  speaker only if that speaker is a saved character or has already spoken; it is
+  never handed to a place name from narration.
+- Only characters who actually speak enter the cast list. Each character row has
+  a voice dropdown that starts on `Narrator`. Picking a voice for a new name
+  opens a dialog showing the sentence it was found in and asks whether to merge
+  it into an existing character's monikers (keeping that character's voice) or
+  keep it as a new character. Picking `Narrator` hands the line back to the
+  narrator and removes the name from any character.
+- A `Readers` toggle in the top bar labels each spoken line with the first
+  moniker of the cast character reading it. Narrator lines and unassigned names
+  stay unlabelled.
 - Unassigned characters fall back to the narrator voice, and the narrator falls
   back to the voice currently selected in Speech settings.
 - The narrator choice and character mappings persist in `localStorage`, so
@@ -149,13 +216,14 @@ them into its list. Characters can be removed there too.
 ### Settings and persistence
 
 All preferences live in `localStorage`; messages and generated audio are
-session-only and are lost when the window closes.
+session-only and are lost when the window closes unless you export the session.
 
 | Key | Contents |
 | --- | --- |
-| `voicestudio.settings` | `engine`, `model`, `voice`, `pocketVoice`, `chatModel`, `narratorVoice`, `characterVoices` |
+| `voicestudio.settings` | `engine`, `model`, `voice`, `pocketVoice`, `chatModel`, `narratorVoice`, `preloadVoices`, `characterVoices` |
 | `voicestudio.volume` | Playback volume, clamped to 0–1 |
 | `voicestudio.silence` | Dictation RMS threshold |
+| `voicestudio.progress` | Last played sentence: `{ text, msg, index }`, used to resume an imported session |
 
 The speech settings dialog also contains volume, TTS input/preview, engine and
 voice selectors, and the silence calibration control. Corrupt or unparsable
@@ -192,6 +260,7 @@ side own the sidecar lifecycle, and keeps audio as raw bytes over IPC.
 | `src/characters.ts` | Character monikers: alias lookup and merging name lists. |
 | `src/playback.ts` | Pure helpers for "sentences left", "sentence read" and "message read out". |
 | `src/dictation.ts` | RMS level measurement and silence-threshold calibration. |
+| `src/session.ts` | Session export format: validation, base64 audio helpers. |
 | `src/settings.ts` | Typed `localStorage` load/save helpers. |
 
 ### Tauri commands
@@ -204,9 +273,12 @@ side own the sidecar lifecycle, and keeps audio as raw bytes over IPC.
 | `list_tts_models` | Lists VoiceStudio models filtered to `kind: "tts"`. |
 | `list_voices` | Lists VoiceStudio voices. |
 | `warmup` | Warms the VoiceStudio TTS engine. |
+| `warm_voices` | Loads each chosen VoiceStudio voice with a tiny synthesis request; audio is discarded. |
 | `synthesize_speech` | Returns WAV bytes from VoiceStudio. |
 | `synthesize_pocket` | Returns WAV bytes from Pocket TTS; waits up to 60 s for the bundled sidecar to load. |
 | `transcribe_speech` | Accepts raw audio over IPC, forwards it as multipart to VoiceStudio, returns text. |
+| `save_session` | Native save dialog, then writes the exported session JSON. |
+| `load_session` | Native open dialog, then returns the chosen session file's text. |
 
 ### Sentence splitting rules
 
@@ -236,6 +308,7 @@ is also checked at startup.
 pnpm install
 pnpm tauri dev        # run the desktop app
 pnpm test             # frontend unit tests (Vitest)
+pnpm spec             # refresh the test spec in README-SPEC.md
 cargo test --manifest-path src-tauri/Cargo.toml   # Rust unit tests
 pnpm tauri build      # production bundle
 pnpm build:windows    # Windows bundle
@@ -274,13 +347,19 @@ services are exercised manually.
 - Story speaker detection is a capitalized-name heuristic for names that are
   not saved: unsaved names must be capitalized, a multi-word name in narration is
   tracked by its last word, and unusual capitalized words such as place names
-  can be mistaken for people. Saved monikers are matched case-insensitively.
+  can be mistaken for people. Saved monikers are matched ignoring case and
+  punctuation. A lowercase role tag (`said the engineer`) is only used when the
+  phrase ends at punctuation or the end of the line.
 - Unattributed dialogue alternates between the last two mentioned characters;
-  with three or more people in a scene it can pick the wrong reply.
+  with three or more people in a scene it can pick the wrong reply. With saved
+  characters, it only alternates to a saved character or one who has already
+  spoken, never to a place name picked up from narration.
 - Only double-quoted dialogue is cast. Single quotes, quotes spanning lines and
   screenplay-style names on their own line are read as narration.
 - The window opens at 800×600 and is freely resizable. Theming follows the OS
   color scheme; there is no manual light/dark toggle.
+- Exported sessions inline their audio as base64, so a long spoken session makes
+  a large JSON file that is held in memory during export and import.
 
 ## ADRs
 
@@ -290,3 +369,4 @@ services are exercised manually.
 - [0004 — Calibrated voice-activity dictation](docs/adr/0004-calibrated-vad-dictation.md)
 - [0005 — Cast characters from explicit Name: lines](docs/adr/0005-character-casting-from-name-lines.md)
 - [0006 — Infer speakers from dialogue tags and recent mentions](docs/adr/0006-infer-speakers-from-tags-and-mentions.md)
+- [0007 — Export sessions as one JSON file with inlined audio](docs/adr/0007-export-sessions-with-inline-audio.md)

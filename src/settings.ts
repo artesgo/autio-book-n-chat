@@ -10,6 +10,8 @@ export type SavedSettings = {
   pocketVoice?: string;
   chatModel?: string;
   narratorVoice?: string;
+  /** VoiceStudio voices to warm at launch; empty means no pre-load. */
+  preloadVoices?: string[];
   /** Keyed by lower-case character name. */
   characterVoices?: Record<string, CharacterVoice>;
 };
@@ -17,6 +19,10 @@ export type SavedSettings = {
 const SETTINGS_KEY = "voicestudio.settings";
 const VOLUME_KEY = "voicestudio.volume";
 const SILENCE_KEY = "voicestudio.silence";
+const PROGRESS_KEY = "voicestudio.progress";
+
+/** The sentence that was playing when the app last stopped. */
+export type SavedProgress = { text: string; msg: number; index: number };
 
 export function loadSettings(): SavedSettings {
   try {
@@ -76,4 +82,26 @@ export function loadSilenceThreshold(): number {
 
 export function saveSilenceThreshold(threshold: number) {
   localStorage.setItem(SILENCE_KEY, String(threshold));
+}
+
+export function loadProgress(): SavedProgress | null {
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem(PROGRESS_KEY) ?? "null",
+    ) as Partial<SavedProgress> | null;
+    return saved &&
+      typeof saved.text === "string" &&
+      typeof saved.msg === "number" &&
+      Number.isInteger(saved.msg) &&
+      typeof saved.index === "number" &&
+      Number.isInteger(saved.index)
+      ? { text: saved.text, msg: saved.msg, index: saved.index }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveProgress(progress: SavedProgress) {
+  localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress));
 }

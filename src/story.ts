@@ -1,9 +1,13 @@
+import { nameKey } from "./characters";
+
 export type StoryLine = { speaker: string | null; text: string };
 
 export type Story = {
   lines: StoryLine[];
   /** Characters who speak, in first-spoken order, with the first spelling seen. */
   characters: string[];
+  /** The source line where each character was first detected, keyed by nameKey. */
+  sources: Record<string, string>;
 };
 
 // A character line is `Name: text`. Names may contain spaces, dots, apostrophes
@@ -54,6 +58,14 @@ const PRONOUN_TAG = new RegExp(
   "i",
 );
 
+// A lowercase role after a speech verb ("said the engineer") names the speaker
+// even when no moniker is saved. Requiring punctuation after the phrase keeps
+// ordinary objects ("said the words slowly") out.
+const ROLE_TAG = new RegExp(
+  `\\b(?:${SPEECH_WORDS})\\s+((?:the|a|an)\\s+[\\p{L}][\\p{L}'’-]*)(?=\\s*[,.;:!?"”]|\\s*$)`,
+  "iu",
+);
+
 // In a dialogue tag a name may also be a common word ("Will said", "May
 // asked"), so only clear non-names are rejected there.
 const NON_NAMES = new Set([
@@ -71,7 +83,7 @@ type Segment = { text: string; quoted: boolean };
 type AliasTable = { pattern: RegExp; display: Map<string, string> };
 
 function sameName(a: string | null, b: string | null): boolean {
-  return !!a && !!b && a.toLowerCase() === b.toLowerCase();
+  return !!a && !!b && nameKey(a) === nameKey(b);
 }
 
 // Case-insensitive whole-name matcher for the monikers saved in settings, so
@@ -80,16 +92,26 @@ function aliasTable(names: string[]): AliasTable | null {
   const display = new Map<string, string>();
   for (const raw of names) {
     const name = raw.trim();
-    if (name) display.set(name.toLowerCase(), name);
+    const key = nameKey(name);
+    if (key) display.set(key, name);
   }
   if (display.size === 0) return null;
-  // Longest first so "the engineer" wins over a bare "engineer".
-  const source = [...display.keys()]
-    .sort((a, b) => b.length - a.length)
-    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+  // Longest first so "the engineer" wins over a bare "engineer". Punctuation in
+  // the moniker matches any punctuation in the text, so "Dr. Smith" also
+  // matches "Dr Smith".
+  const source = [...display.values()]
+    .sort((a, b) => nameKey(b).length - nameKey(a).length)
+    .map((name) =>
+      (name.match(/[\p{L}\p{N}]+/gu) ?? [])
+        .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+        .join("[^\\p{L}\\p{N}]*"),
+    )
     .join("|");
   return {
-    pattern: new RegExp(`(?<![\\p{L}])(${source})(?![\\p{L}])`, "giu"),
+    pattern: new RegExp(
+      `(?<![\\p{L}\\p{N}])(${source})(?![\\p{L}\\p{N}])`,
+      "giu",
+    ),
     display,
   };
 }
@@ -129,7 +151,7 @@ function mentions(
   if (aliases) {
     const spans: Array<[number, number]> = [];
     for (const match of text.matchAll(aliases.pattern)) {
-      const display = aliases.display.get(match[0].toLowerCase());
+      const display = aliases.display.get(nameKey(match[0]));
       if (!display) continue;
       const start = match.index ?? 0;
       spans.push([start, start + match[0].length]);
@@ -160,10 +182,22 @@ function attributionName(
 
   const pronoun = PRONOUN_TAG.exec(outside);
   if (pronoun) {
-    // A pronoun tag points back at the latest mention. A name earlier in the
-    // same sentence is that mention; otherwise fall back to the caller's latest.
+    // An explicit name or moniker in the line always beats the pronoun's
+    // referent. A name before the pronoun is the antecedent; otherwise look at
+    // the dialogue tag itself.
     const before = mentions(outside.slice(0, pronoun.index), aliases);
     if (before.length) return before[before.length - 1].name;
+
+    const verb = SPEECH_VERB.exec(outside);
+    if (verb) {
+      // "the engineer said, as he continued"
+      const subject = mentions(outside.slice(0, verb.index), aliases);
+      if (subject.length) return subject[subject.length - 1].name;
+      // "as he continued, said the engineer"
+      const role = ROLE_TAG.exec(outside);
+      if (role) return role[1];
+    }
+    // No inline mention: the pronoun refers to the latest mention.
     return latest;
   }
 
@@ -179,6 +213,10 @@ function attributionName(
       }
     }
     if (best) return best.name;
+    // No capitalised name: a role phrase in the tag still names the speaker,
+    // and beats a character mentioned in an earlier paragraph.
+    const role = ROLE_TAG.exec(outside);
+    if (role) return role[1];
   }
 
   // Positional fallbacks only make sense for a single quote; with several, the
@@ -207,13 +245,16 @@ export function parseStory(text: string, monikers: string[] = []): Story {
   const aliases = aliasTable(monikers);
   const lines: StoryLine[] = [];
   const characters: string[] = [];
+  const sources: Record<string, string> = {};
   const seen = new Set<string>();
   let latest: string | null = null;
   let previous: string | null = null;
   let replyExpected = false;
+  let currentLine = "";
 
   const addCharacter = (name: string) => {
-    const key = name.toLowerCase();
+    const key = nameKey(name);
+    if (!sources[key]) sources[key] = currentLine;
     if (!seen.has(key)) {
       seen.add(key);
       characters.push(name);
@@ -222,7 +263,7 @@ export function parseStory(text: string, monikers: string[] = []): Story {
 
   // Keep the two most recent distinct mentions, most recent in `latest`.
   const remember = (name: string) => {
-    if (latest?.toLowerCase() === name.toLowerCase()) return;
+    if (latest && nameKey(latest) === nameKey(name)) return;
     previous = latest;
     latest = name;
   };
@@ -250,11 +291,12 @@ export function parseStory(text: string, monikers: string[] = []): Story {
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
+    currentLine = line;
 
     const match = CHARACTER_LINE.exec(line);
     const name = match?.[1].trim();
 
-    if (match && name?.toLowerCase() === "narrator") {
+    if (match && name && nameKey(name) === "narrator") {
       const body = match[2].trim();
       lines.push({ speaker: null, text: body });
       rememberMentions(body);
@@ -291,8 +333,18 @@ export function parseStory(text: string, monikers: string[] = []): Story {
         rememberMentions(body);
       }
       // A trailing "said Tomas" re-mentions the speaker, so the next bare quote
-      // is the other character rather than the same one.
-      if (tagged && sameName(latest, tagged)) replyExpected = true;
+      // is the other character rather than the same one. Only a saved character
+      // or someone who has already spoken can be that other speaker; a place
+      // name picked up from narration cannot.
+      if (tagged && sameName(latest, tagged)) {
+        const other = previous;
+        const otherSpeaks =
+          !aliases ||
+          (other !== null &&
+            (seen.has(nameKey(other)) ||
+              aliases.display.has(nameKey(other))));
+        if (otherSpeaks) replyExpected = true;
+      }
       continue;
     }
 
@@ -300,5 +352,5 @@ export function parseStory(text: string, monikers: string[] = []): Story {
     rememberMentions(line);
   }
 
-  return { lines, characters };
+  return { lines, characters, sources };
 }

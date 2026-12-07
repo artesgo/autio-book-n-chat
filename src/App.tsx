@@ -1,7 +1,14 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
-import { addCharacter, findCharacter, type CharacterBook } from "./characters";
+import {
+  addCharacter,
+  findCharacter,
+  nameKey,
+  removeMoniker,
+  storyName,
+  type CharacterBook,
+} from "./characters";
 import {
   calibrateSilence,
   METER_THRESHOLD_PERCENT,
@@ -9,6 +16,7 @@ import {
   rms,
 } from "./dictation";
 import {
+  findSentence,
   holdsPlayback,
   readOut,
   sentenceRead,
@@ -17,9 +25,19 @@ import {
 } from "./playback";
 import { takeSentences } from "./sentences";
 import {
+  base64ToBytes,
+  bytesToBase64,
+  parseSession,
+  SESSION_FORMAT,
+  SESSION_VERSION,
+  type SessionFile,
+} from "./session";
+import {
+  loadProgress,
   loadSettings,
   loadSilenceThreshold,
   loadVolume,
+  saveProgress,
   saveSettings,
   saveSilenceThreshold,
   saveVolume,
@@ -29,6 +47,8 @@ import { parseStory } from "./story";
 // A pause this long after speech ends the utterance and sends it to transcribe.
 const SILENCE_MS = 1200;
 const MAX_RECORDING_MS = 60_000;
+// Cast-row value that hands a line back to the narrator instead of a character.
+const NARRATOR_OPTION = "__narrator";
 
 // Built-in Pocket TTS voices, the only ones the bundled weights ship with.
 const POCKET_VOICES: [id: string, language: string][] = [
@@ -61,7 +81,7 @@ const POCKET_VOICES: [id: string, language: string][] = [
 ];
 
 type Voice = { voice_id: string; name: string };
-type Sentence = { text: string; url: string };
+type Sentence = { text: string; url: string; reader?: string };
 type ChatMessage = {
 	role: "user" | "assistant";
 	content: string;
@@ -101,7 +121,18 @@ function App() {
 	const [characterVoices, setCharacterVoices] = useState<CharacterBook>(
 		() => loadSettings().characterVoices ?? {},
 	);
+	const [preloadVoices, setPreloadVoices] = useState<string[]>(
+		() => loadSettings().preloadVoices ?? [],
+	);
+	const [preloadStatus, setPreloadStatus] = useState<
+		"idle" | "running" | "done" | "error"
+	>("idle");
 	const [charactersOpen, setCharactersOpen] = useState(false);
+	// A story name waiting to be cast, with the voice the user picked for it.
+	const [pendingMoniker, setPendingMoniker] = useState<{
+		name: string;
+		voice: string;
+	} | null>(null);
 	const [newCharacter, setNewCharacter] = useState("");
 	const [newCharacterVoice, setNewCharacterVoice] = useState("");
 	const [text, setText] = useState("Hello from VoiceStudio.");
@@ -109,10 +140,12 @@ function App() {
 	const [voices, setVoices] = useState<Voice[]>([]);
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
+	const [exporting, setExporting] = useState(false);
 	const [volume, setVolume] = useState(loadVolume);
 	const [ttsBusy, setTtsBusy] = useState(0);
 	const [pendingTts, setPendingTts] = useState<Record<number, number>>({});
 	const [streaming, setStreaming] = useState<number[]>([]);
+	const [showReaders, setShowReaders] = useState(false);
 
 	const [lmModels, setLmModels] = useState<string[]>([]);
 	const [chatModel, setChatModel] = useState(
@@ -152,6 +185,7 @@ function App() {
 	const micFill = useRef<HTMLSpanElement>(null);
 	const dictatingRef = useRef(false);
 	const warmed = useRef(false);
+	const preloaded = useRef(false);
 	const sessionId = useRef(0);
 	const ttsQueue = useRef<Promise<void>>(Promise.resolve());
 	const messagesRef = useRef(messages);
@@ -191,8 +225,30 @@ function App() {
 	}, []);
 
 	useEffect(() => {
-		saveSettings({ engine, model, voice, pocketVoice, chatModel, narratorVoice, characterVoices });
-	}, [engine, model, voice, pocketVoice, chatModel, narratorVoice, characterVoices]);
+		saveSettings({ engine, model, voice, pocketVoice, chatModel, narratorVoice, preloadVoices, characterVoices });
+	}, [engine, model, voice, pocketVoice, chatModel, narratorVoice, preloadVoices, characterVoices]);
+
+	// Warm the chosen VoiceStudio voices once, as soon as their list arrives.
+	// Each voice is loaded by a tiny synthesis request; the audio is discarded.
+	useEffect(() => {
+		if (preloaded.current || engine !== "voicestudio" || !model) return;
+		const wanted = preloadVoices.filter((id) =>
+			voices.some((v) => v.voice_id === id),
+		);
+		if (!wanted.length) return;
+		preloaded.current = true;
+		setPreloadStatus("running");
+		invoke("warm_voices", { model, voices: wanted })
+			.then(() => setPreloadStatus("done"))
+			.catch(() => setPreloadStatus("error"));
+	}, [voices, engine, model, preloadVoices]);
+
+	// Let the "voices ready" note fade; a failure stays long enough to notice.
+	useEffect(() => {
+		if (preloadStatus !== "done" && preloadStatus !== "error") return;
+		const timer = setTimeout(() => setPreloadStatus("idle"), 8000);
+		return () => clearTimeout(timer);
+	}, [preloadStatus]);
 
 	// Dictation transcribes after a delay, so it must send against the latest thread.
 	useEffect(() => {
@@ -258,8 +314,11 @@ function App() {
 	// actually starts, not when VoiceStudio returns it.
 	useEffect(() => {
 		const el = audio.current;
-		if (!el || !clip || !playback) return;
+		if (!el || !clip || !playback || paused) return;
 		const { msg, index } = playback;
+		const sentence = messages[msg]?.sentences?.[index];
+		// Remember the sentence that started, so a later import can resume here.
+		if (sentence) saveProgress({ text: sentence.text, msg, index });
 		const show = () =>
 			setMessages((old) =>
 				old.map((m, i) =>
@@ -282,7 +341,42 @@ function App() {
 			el.removeEventListener("timeupdate", show);
 			el.removeEventListener("ended", next);
 		};
-	}, [clip, playback?.msg, playback?.index]);
+	}, [clip, playback?.msg, playback?.index, paused]);
+
+	// A clip with no audio (its synthesis failed, or an import had none) is
+	// skipped instead of stalling the replay.
+	const clipMissing =
+		!!playback &&
+		messages[playback.msg]?.sentences?.[playback.index] !== undefined &&
+		!messages[playback.msg]?.sentences?.[playback.index]?.url;
+	useEffect(() => {
+		if (!clipMissing) return;
+		setPlayback((p) => (p ? { ...p, index: p.index + 1 } : p));
+	}, [clipMissing, playback?.index]);
+
+	// Show only up to the sentence being played; anything queued behind it stays
+	// hidden, the same way a fresh reply reveals as it speaks.
+	function revealUpTo(msg: number, index: number) {
+		setMessages((old) =>
+			old.map((m, i) =>
+				i === msg
+					? {
+							...m,
+							revealed: Math.min(m.revealed ?? index + 1, index + 1),
+						}
+					: m,
+			),
+		);
+	}
+
+	// Reveal every sentence so the user can scan the reply and pick one to play.
+	function expandMessage(msg: number) {
+		setMessages((old) =>
+			old.map((m, i) =>
+				i === msg ? { ...m, revealed: m.sentences?.length ?? m.revealed } : m,
+			),
+		);
+	}
 
 	function toggleMessage(msg: number) {
 		const el = audio.current;
@@ -293,8 +387,9 @@ function App() {
 				el.pause();
 				return;
 			}
-			// Resume the paused sentence; the clip and its revealed text are kept.
+			// Resume the paused sentence; hide whatever is still queued after it.
 			setPaused(false);
+			revealUpTo(msg, playback.index);
 			el.play().catch(() => {});
 			return;
 		}
@@ -316,13 +411,7 @@ function App() {
 			el.play().catch(() => {});
 			return;
 		}
-		setMessages((old) =>
-			old.map((m, i) =>
-				i === msg && (m.revealed ?? 0) < index + 1
-					? { ...m, revealed: index + 1 }
-					: m,
-			),
-		);
+		revealUpTo(msg, index);
 		setPlayback({ msg, index });
 		setPaused(false);
 	}
@@ -353,7 +442,12 @@ function App() {
 
 	// One TTS request at a time, in sentence order. Each sentence is stored with
 	// its audio; the bubble reveals its text when that audio starts playing.
-	function enqueueSpeech(msg: number, sentence: string, voiceOverride?: string) {
+	function enqueueSpeech(
+		msg: number,
+		sentence: string,
+		voiceOverride?: string,
+		reader?: string,
+	) {
 		setPendingTts((old) => ({ ...old, [msg]: (old[msg] ?? 0) + 1 }));
 		ttsQueue.current = ttsQueue.current.then(async () => {
 			let url: string | null = null;
@@ -370,7 +464,7 @@ function App() {
 								content: m.content ? `${m.content} ${sentence}` : sentence,
 								sentences: [
 									...(m.sentences ?? []),
-									{ text: sentence, url: url ?? "" },
+									{ text: sentence, url: url ?? "", reader },
 								],
 							}
 						: m,
@@ -526,6 +620,10 @@ function App() {
 			const voice = line.speaker
 				? characterVoiceId(line.speaker)
 				: narratorVoiceId;
+			// Only a saved character gets a reader label; narrator lines stay bare.
+			const reader = line.speaker
+				? findCharacter(characterVoices, line.speaker)?.character.names[0]
+				: undefined;
 			// A character line or a quote is one clip, so its prosody stays
 			// unbroken; narration is still split sentence by sentence.
 			// shortcut: a very long quote is one TTS request; split it if a provider caps input length.
@@ -533,7 +631,102 @@ function App() {
 			const sentences = whole
 				? [line.text]
 				: takeSentences(`${line.text}\n`)[0]; // flushes the last sentence
-			sentences.forEach((s) => enqueueSpeech(at, s, voice));
+			sentences.forEach((s) => enqueueSpeech(at, s, voice, reader));
+		}
+	}
+
+	// Export the transcript and every generated clip so the same audio can be
+	// played again later without calling TTS.
+	async function exportSession() {
+		if (!messages.length || exporting) return;
+		setExporting(true);
+		setError("");
+		try {
+			const file: SessionFile = {
+				format: SESSION_FORMAT,
+				version: SESSION_VERSION,
+				exportedAt: new Date().toISOString(),
+				messages: await Promise.all(
+					messages.map(async (m) => ({
+						role: m.role,
+						content: m.content,
+						readback: m.readback,
+						sentences: m.sentences
+							? await Promise.all(
+									m.sentences.map(async (s) => {
+										const reader = s.reader ? { reader: s.reader } : {};
+										if (!s.url)
+											return { text: s.text, audio: null, ...reader };
+										const blob = await (await fetch(s.url)).blob();
+										return {
+											text: s.text,
+											audio: bytesToBase64(
+												new Uint8Array(await blob.arrayBuffer()),
+											),
+											...reader,
+										};
+									}),
+								)
+							: undefined,
+					})),
+				),
+			};
+			await invoke("save_session", { contents: JSON.stringify(file) });
+		} catch (err) {
+			setError(String(err));
+		} finally {
+			setExporting(false);
+		}
+	}
+
+	async function importSession() {
+		if (busy || ttsBusy > 0) {
+			setError("Wait for the current reply to finish before importing.");
+			return;
+		}
+		const created: string[] = [];
+		try {
+			const text = await invoke<string | null>("load_session");
+			if (text === null) return; // cancelled
+			const parsed = parseSession(text);
+			if (messages.length && !window.confirm("Replace the current session?"))
+				return;
+			const resume = findSentence(parsed.messages, loadProgress());
+			const next: ChatMessage[] = parsed.messages.map((m, msg) => ({
+				role: m.role,
+				content: m.content,
+				readback: m.readback,
+				sentences: m.sentences?.map((s) => {
+					const reader = s.reader ? { reader: s.reader } : {};
+					if (!s.audio) return { text: s.text, url: "", ...reader };
+					const url = URL.createObjectURL(
+						new Blob([base64ToBytes(s.audio)], { type: "audio/wav" }),
+					);
+					created.push(url);
+					return { text: s.text, url, ...reader };
+				}),
+				// A resumed message starts with only its played part visible, like a
+				// fresh reply; the rest appears as it is spoken.
+				revealed:
+					resume && resume.msg === msg
+						? resume.index + 1
+						: (m.sentences?.length ?? 0),
+			}));
+			for (const m of messages)
+				m.sentences?.forEach((s) => s.url && URL.revokeObjectURL(s.url));
+			audio.current?.pause();
+			modalClip.current?.pause();
+			setDraft("");
+			setAtBottom(true);
+			setError("");
+			messagesRef.current = next;
+			setMessages(next);
+			// Jump to the sentence that was playing when this session was left.
+			setPlayback(resume);
+			setPaused(resume !== null);
+		} catch (err) {
+			for (const url of created) URL.revokeObjectURL(url);
+			setError(String(err));
 		}
 	}
 
@@ -745,27 +938,101 @@ function App() {
 			const found = findCharacter(old, name);
 			return found
 				? { ...old, [found.key]: { ...found.character, voice } }
-				: { ...old, [name.toLowerCase()]: { names: [name], voice } };
+				: { ...old, [nameKey(name)]: { names: [name], voice } };
 		});
+	}
+	// Casting a detected name also asks whether it is an alias of a character.
+	function castStoryVoice(name: string, voice: string) {
+		const exists =
+			findCharacter(characterVoices, name) || nameKey(name) === "narrator";
+		if (exists || characterEntries.length === 0) setCharacterVoice(name, voice);
+		else setPendingMoniker({ name, voice });
+	}
+	// Merge the pending name into a character, keeping its current voice.
+	function mergePendingMoniker(key: string) {
+		const name = pendingMoniker?.name;
+		if (!name) return;
+		setCharacterVoices((old) => {
+			const character = old[key];
+			return character
+				? addCharacter(old, [...character.names, name], character.voice)
+				: old;
+		});
+		setPendingMoniker(null);
+	}
+	function keepPendingMoniker() {
+		if (pendingMoniker)
+			setCharacterVoice(pendingMoniker.name, pendingMoniker.voice);
+		setPendingMoniker(null);
+	}
+	// Narrator means the name is not cast, so drop any character that owns it.
+	function unassignMoniker(name: string) {
+		setCharacterVoices((old) => removeMoniker(old, name));
 	}
 	// One cast row per character, even when the story uses several monikers.
 	const seenCast = new Set<string>();
 	const castCharacters = storyCast.characters
 		.filter((name) => {
-			const key = findCharacter(characterVoices, name)?.key ?? name.toLowerCase();
+			const key = findCharacter(characterVoices, name)?.key ?? nameKey(name);
 			if (seenCast.has(key)) return false;
 			seenCast.add(key);
 			return true;
 		})
-		.map(
-			(name) =>
-				findCharacter(characterVoices, name)?.character.names[0] ?? name,
-		);
+		.map((name) => storyName(characterVoices, name));
 	const characterEntries = Object.entries(characterVoices);
+	const pendingSource = pendingMoniker
+		? storyCast.sources[nameKey(pendingMoniker.name)]
+		: "";
 
 	return (
 		<main className="container">
-			<h1>VoiceStudio</h1>
+			<header className="topbar">
+				<h1>VoiceStudio</h1>
+				{preloadStatus !== "idle" && (
+					<span
+						className={`preload-status ${preloadStatus}`}
+						role="status"
+						aria-live="polite"
+					>
+						{preloadStatus === "running"
+							? "Warming voices…"
+							: preloadStatus === "done"
+								? "Voices ready"
+								: "Voice pre-load failed"}
+					</span>
+				)}
+				<div className="session-actions">
+					<label
+						className="reader-toggle"
+						title="Show which character reads each line"
+					>
+						<input
+							type="checkbox"
+							checked={showReaders}
+							onChange={(e) => setShowReaders(e.target.checked)}
+						/>
+						Readers
+					</label>
+					<button
+						type="button"
+						className="session-action"
+						onClick={exportSession}
+						disabled={!messages.length || exporting}
+						title="Export the transcript and generated audio"
+					>
+						{exporting ? "Exporting…" : "Export"}
+					</button>
+					<button
+						type="button"
+						className="session-action"
+						onClick={importSession}
+						disabled={busy || ttsBusy > 0 || exporting}
+						title="Import a previously exported session"
+					>
+						Import
+					</button>
+				</div>
+			</header>
 
 			<form className="chat" onSubmit={send}>
 				<div className="log-wrap">
@@ -782,6 +1049,14 @@ function App() {
 								{m.sentences?.length ? (
 									m.sentences.slice(0, m.revealed ?? 0).map((s, k) => (
 										<div className="sentence" key={k}>
+											{showReaders && s.reader && (
+												<span
+													className="sentence-reader"
+													title={`Read by ${s.reader}`}
+												>
+													{s.reader}
+												</span>
+											)}
 											<p
 												className={
 													sentenceRead(m, i, k, playback, busy, ttsBusy)
@@ -791,23 +1066,25 @@ function App() {
 											>
 												{s.text}
 											</p>
-											<button
-												type="button"
-												className="sentence-play"
-												aria-label={`Play from sentence ${k + 1}`}
-												title="Play from here"
-												onClick={() => playFrom(i, k)}
-											>
-												<svg
-													viewBox="0 0 24 24"
-													width="12"
-													height="12"
-													fill="currentColor"
-													aria-hidden="true"
+											{s.url && (
+												<button
+													type="button"
+													className="sentence-play"
+													aria-label={`Play from sentence ${k + 1}`}
+													title="Play from here"
+													onClick={() => playFrom(i, k)}
 												>
-													<path d="M8 5v14l11-7z" />
-												</svg>
-											</button>
+													<svg
+														viewBox="0 0 24 24"
+														width="12"
+														height="12"
+														fill="currentColor"
+														aria-hidden="true"
+													>
+														<path d="M8 5v14l11-7z" />
+													</svg>
+												</button>
+											)}
 										</div>
 									))
 								) : (
@@ -817,9 +1094,9 @@ function App() {
 								)}
 							</div>
 							{m.role === "assistant" &&
-							(m.sentences?.length || isLoading(i)) ? (
+							(m.sentences?.some((s) => s.url) || isLoading(i)) ? (
 								<div className="msg-foot">
-									{m.sentences?.length ? (
+									{m.sentences?.some((s) => s.url) ? (
 										<button
 											type="button"
 											className="msg-play"
@@ -848,6 +1125,26 @@ function App() {
 													<path d="M8 5v14l11-7z" />
 												</svg>
 											)}
+										</button>
+									) : null}
+									{m.sentences &&
+									(m.revealed ?? 0) < m.sentences.length ? (
+										<button
+											type="button"
+											className="msg-play msg-expand"
+											aria-label="Show all sentences"
+											title="Show all sentences"
+											onClick={() => expandMessage(i)}
+										>
+											<svg
+												viewBox="0 0 24 24"
+												width="16"
+												height="16"
+												fill="currentColor"
+												aria-hidden="true"
+											>
+												<path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z" />
+											</svg>
 										</button>
 									) : null}
 									{sentencesLeft(m, i, playback) > 0 ? (
@@ -944,12 +1241,28 @@ function App() {
 									</select>
 								</label>
 								{castCharacters.map((name) => (
-									<label key={name}>
+									<label
+										key={name}
+										title={
+											findCharacter(characterVoices, name)
+												? undefined
+												: storyCast.sources[nameKey(name)]
+										}
+									>
 										{name}
 										<select
-											value={characterVoiceId(name)}
-											onChange={(e) => setCharacterVoice(name, e.target.value)}
+											value={
+												findCharacter(characterVoices, name)
+													? characterVoiceId(name)
+													: NARRATOR_OPTION
+											}
+											onChange={(e) => {
+												if (e.target.value === NARRATOR_OPTION)
+													unassignMoniker(name);
+												else castStoryVoice(name, e.target.value);
+											}}
 										>
+											<option value={NARRATOR_OPTION}>Narrator</option>
 											{storyVoices.map((v) => (
 												<option key={v.id} value={v.id}>
 													{v.label}
@@ -962,7 +1275,8 @@ function App() {
 							<p className="cast-hint">
 								Lines written as Name: ... use that character's voice. Quotes use a
 								said Name tag or the last character mentioned; other text is
-								narration.
+								narration. Characters start on Narrator; pick a voice to cast them,
+								or pick Narrator to keep a name out of the cast.
 							</p>
 						</details>
 					)}
@@ -1126,6 +1440,62 @@ function App() {
 					</div>
 				</div>
 			</form>
+
+			{pendingMoniker && (
+				<div
+					className="modal-backdrop"
+					onClick={(e) => {
+						if (e.target === e.currentTarget) setPendingMoniker(null);
+					}}
+				>
+					<div
+						className="modal"
+						role="dialog"
+						aria-modal="true"
+						aria-label="Add moniker"
+					>
+						<div className="modal-head">
+							<h2>Add moniker</h2>
+							<button
+								type="button"
+								onClick={() => setPendingMoniker(null)}
+								aria-label="Close add moniker"
+								autoFocus
+							>
+								×
+							</button>
+						</div>
+						<p>
+							<strong>{pendingMoniker.name}</strong> is a new speaker. Is it
+							another name for a character you already have? Merging keeps that
+							character's voice.
+						</p>
+						{pendingSource && (
+							<blockquote className="moniker-source">{pendingSource}</blockquote>
+						)}
+						<ul className="merge-list">
+							{characterEntries.map(([key, character]) => (
+								<li key={key}>
+									<button
+										type="button"
+										onClick={() => mergePendingMoniker(key)}
+									>
+										Merge into {character.names.join(", ")}
+									</button>
+								</li>
+							))}
+						</ul>
+						<div className="modal-actions">
+							<button type="button" onClick={keepPendingMoniker}>
+								Keep as a new character
+							</button>
+							<button type="button" onClick={() => setPendingMoniker(null)}>
+								Cancel
+							</button>
+						</div>
+					</div>
+				</div>
+			)}
 
 			{charactersOpen && (
 				<div
@@ -1326,6 +1696,30 @@ function App() {
 											/>
 										)}
 									</label>
+									<div className="preload-picker">
+										<span>Pre-load on launch</span>
+										<div className="preload-list">
+											{voices.map((v) => (
+												<label key={v.voice_id} className="preload-option">
+													<input
+														type="checkbox"
+														checked={preloadVoices.includes(v.voice_id)}
+														onChange={(e) =>
+															setPreloadVoices((old) =>
+																e.target.checked
+																	? [...old, v.voice_id]
+																	: old.filter((id) => id !== v.voice_id),
+															)
+														}
+													/>
+													{v.name}
+												</label>
+											))}
+										</div>
+										<span className="calibration-info">
+											Voices to warm when the app starts. Select none to skip.
+										</span>
+									</div>
 								</>
 							) : (
 								<label>
