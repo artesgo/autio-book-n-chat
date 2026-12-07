@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>VoiceStudio Chat</title>
+  <rect width="1024" height="1024" rx="224" fill="#12151c"/>
+  <g fill="#396cd8">
+    <rect x="260" y="456" width="56" height="112" rx="28" opacity=".45"/>
+    <rect x="372" y="372" width="56" height="280" rx="28" opacity=".65"/>
+    <rect x="484" y="288" width="56" height="448" rx="28"/>
+    <rect x="596" y="400" width="56" height="224" rx="28" opacity=".65"/>
+    <rect x="708" y="470" width="56" height="84" rx="28" opacity=".45"/>
+  </g>
+</svg>

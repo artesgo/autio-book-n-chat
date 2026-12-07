@@ -198,7 +198,7 @@ appears at once; narration is still split sentence by sentence.
   narrator and removes the name from any character.
 - A `Readers` toggle in the top bar labels each spoken line with the first
   moniker of the cast character reading it. Narrator lines and unassigned names
-  stay unlabelled.
+  stay unlabelled, and the toggle's state is remembered across launches.
 - Unassigned characters fall back to the narrator voice, and the narrator falls
   back to the voice currently selected in Speech settings.
 - The narrator choice and character mappings persist in `localStorage`, so

@@ -89,6 +89,10 @@ Generated from the `describe` groups in `tests/*.test.ts` by `pnpm spec`.
 
 - The silence threshold round-trips and rejects invalid values
 
+## Readers toggle
+
+- The Readers toggle round-trips and starts hidden
+
 ## Playback progress
 
 - Saved playback progress round-trips and rejects malformed entries

@@ -34,10 +34,12 @@ import {
 } from "./session";
 import {
   loadProgress,
+  loadReaders,
   loadSettings,
   loadSilenceThreshold,
   loadVolume,
   saveProgress,
+  saveReaders,
   saveSettings,
   saveSilenceThreshold,
   saveVolume,
@@ -91,6 +93,16 @@ type ChatMessage = {
 };
 type ChatEvent = { delta?: string | null; done: boolean };
 
+// Stable color per character, so a name reads the same everywhere it appears.
+const READER_HUES = [212, 265, 320, 178, 28, 292, 198, 340];
+function readerHue(name: string) {
+	const hash = Array.from(name).reduce(
+		(h, ch) => (h * 31 + (ch.codePointAt(0) ?? 0)) % 360,
+		0,
+	);
+	return READER_HUES[hash % READER_HUES.length];
+}
+
 // Animated VU bars shown while a TTS request is in flight.
 function DecibelMeter({
 	label = "VoiceStudio is generating speech",
@@ -111,7 +123,7 @@ function App() {
 	const [model, setModel] = useState(() => loadSettings().model ?? "tts-1");
 	const [voice, setVoice] = useState(() => loadSettings().voice ?? "default");
 	const [engine, setEngine] = useState<"voicestudio" | "pocket">(
-		() => loadSettings().engine ?? "voicestudio",
+		() => loadSettings().engine ?? "pocket",
 	);
 	const [pocketVoice, setPocketVoice] = useState(() => {
 		const saved = loadSettings().pocketVoice;
@@ -145,7 +157,7 @@ function App() {
 	const [ttsBusy, setTtsBusy] = useState(0);
 	const [pendingTts, setPendingTts] = useState<Record<number, number>>({});
 	const [streaming, setStreaming] = useState<number[]>([]);
-	const [showReaders, setShowReaders] = useState(false);
+	const [showReaders, setShowReaders] = useState(loadReaders);
 
 	const [lmModels, setLmModels] = useState<string[]>([]);
 	const [chatModel, setChatModel] = useState(
@@ -1009,7 +1021,10 @@ function App() {
 						<input
 							type="checkbox"
 							checked={showReaders}
-							onChange={(e) => setShowReaders(e.target.checked)}
+							onChange={(e) => {
+								setShowReaders(e.target.checked);
+								saveReaders(e.target.checked);
+							}}
 						/>
 						Readers
 					</label>
@@ -1053,6 +1068,11 @@ function App() {
 												<span
 													className="sentence-reader"
 													title={`Read by ${s.reader}`}
+													style={
+														{
+															"--reader-h": readerHue(s.reader),
+														} as React.CSSProperties
+													}
 												>
 													{s.reader}
 												</span>
@@ -1166,13 +1186,30 @@ function App() {
 						</div>
 					))}
 					{messages.length === 0 && (
-						<p className="hint">
-							{lmUp === false
-								? "LM Studio is offline - readback only."
-								: chatModel
-									? `Replies are spoken with "${voiceName}".`
-									: "No chat model selected - open settings to pick one."}
-						</p>
+						<div className="empty">
+							<svg
+								className="empty-mark"
+								viewBox="0 0 48 48"
+								fill="none"
+								aria-hidden="true"
+							>
+								<rect x="6" y="20" width="4" height="8" rx="2" fill="currentColor" opacity=".45" />
+								<rect x="14" y="14" width="4" height="20" rx="2" fill="currentColor" opacity=".65" />
+								<rect x="22" y="8" width="4" height="32" rx="2" fill="currentColor" />
+								<rect x="30" y="16" width="4" height="16" rx="2" fill="currentColor" opacity=".65" />
+								<rect x="38" y="21" width="4" height="6" rx="2" fill="currentColor" opacity=".45" />
+							</svg>
+							<p className="hint">
+								{lmUp === false
+									? "LM Studio is offline - readback only."
+									: chatModel
+										? `Replies are spoken with "${voiceName}".`
+										: "No chat model selected - open settings to pick one."}
+							</p>
+							<p className="empty-tip">
+								Messages and generated audio stay on this machine.
+							</p>
+						</div>
 					)}
 					</div>
 					{!atBottom && (
@@ -1228,7 +1265,7 @@ function App() {
 							<summary>Story cast ({castCharacters.length})</summary>
 							<div className="cast-grid">
 								<label>
-									Narrator
+									<span className="cast-name is-narrator">Narrator</span>
 									<select
 										value={narratorVoiceId}
 										onChange={(e) => setNarratorVoice(e.target.value)}
@@ -1249,7 +1286,16 @@ function App() {
 												: storyCast.sources[nameKey(name)]
 										}
 									>
-										{name}
+										<span
+											className="cast-name"
+											style={
+												{
+													"--reader-h": readerHue(name),
+												} as React.CSSProperties
+											}
+										>
+											{name}
+										</span>
 										<select
 											value={
 												findCharacter(characterVoices, name)
@@ -1327,6 +1373,7 @@ function App() {
 						<textarea
 							aria-label="Message"
 							rows={2}
+							placeholder="Type a message or paste a story…"
 							value={draft}
 							onChange={(e) => {
 								if (draft === "" && e.target.value !== "")
@@ -1576,6 +1623,11 @@ function App() {
 										<span
 											className="character-name"
 											title={character.names.join(", ")}
+											style={
+												{
+													"--reader-h": readerHue(character.names[0]),
+												} as React.CSSProperties
+											}
 										>
 											{character.names.join(", ")}
 										</span>
@@ -1648,8 +1700,8 @@ function App() {
 										setEngine(e.target.value as "voicestudio" | "pocket")
 									}
 								>
-									<option value="voicestudio">VoiceStudio</option>
 									<option value="pocket">Pocket TTS</option>
+									<option value="voicestudio">VoiceStudio</option>
 								</select>
 							</label>
 							{engine === "voicestudio" ? (

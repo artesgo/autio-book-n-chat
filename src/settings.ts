@@ -20,6 +20,7 @@ const SETTINGS_KEY = "voicestudio.settings";
 const VOLUME_KEY = "voicestudio.volume";
 const SILENCE_KEY = "voicestudio.silence";
 const PROGRESS_KEY = "voicestudio.progress";
+const READERS_KEY = "voicestudio.readers";
 
 /** The sentence that was playing when the app last stopped. */
 export type SavedProgress = { text: string; msg: number; index: number };
@@ -82,6 +83,14 @@ export function loadSilenceThreshold(): number {
 
 export function saveSilenceThreshold(threshold: number) {
   localStorage.setItem(SILENCE_KEY, String(threshold));
+}
+
+export function loadReaders(): boolean {
+  return localStorage.getItem(READERS_KEY) === "1";
+}
+
+export function saveReaders(shown: boolean) {
+  localStorage.setItem(READERS_KEY, shown ? "1" : "0");
 }
 
 export function loadProgress(): SavedProgress | null {

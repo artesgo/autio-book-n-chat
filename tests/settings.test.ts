@@ -2,10 +2,12 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { DEFAULT_SILENCE_THRESHOLD } from "../src/dictation";
 import {
   loadProgress,
+  loadReaders,
   loadSettings,
   loadSilenceThreshold,
   loadVolume,
   saveProgress,
+  saveReaders,
   saveSettings,
   saveSilenceThreshold,
   saveVolume,
@@ -102,6 +104,16 @@ describe("Silence threshold", () => {
     expect(loadSilenceThreshold()).toBe(DEFAULT_SILENCE_THRESHOLD);
     localStorage.setItem("voicestudio.silence", "loud");
     expect(loadSilenceThreshold()).toBe(DEFAULT_SILENCE_THRESHOLD);
+  });
+});
+
+describe("Readers toggle", () => {
+  test("The Readers toggle round-trips and starts hidden", () => {
+    expect(loadReaders()).toBe(false);
+    saveReaders(true);
+    expect(loadReaders()).toBe(true);
+    saveReaders(false);
+    expect(loadReaders()).toBe(false);
   });
 });
 
