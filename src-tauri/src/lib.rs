@@ -205,17 +205,21 @@ async fn list_lm_models() -> Result<Vec<String>, String> {
 async fn chat_completion_stream(
     model: String,
     messages: Vec<ChatMessage>,
+    system: Option<String>,
     on_event: tauri::ipc::Channel<ChatEvent>,
 ) -> Result<(), String> {
-    // Replies are spoken aloud, so keep them short and free of markup.
+    // Replies are spoken aloud, so keep them short and free of markup. A caller
+    // with its own job (reword) replaces this instruction.
     let mut messages = messages;
     messages.insert(
         0,
         ChatMessage {
             role: "system".into(),
-            content: "Keep every reply short and conversational: one or two sentences of plain \
-                      spoken language, no markdown, lists, or code unless explicitly asked."
-                .into(),
+            content: system.unwrap_or_else(|| {
+                "Keep every reply short and conversational: one or two sentences of plain \
+                 spoken language, no markdown, lists, or code unless explicitly asked."
+                    .into()
+            }),
         },
     );
 
@@ -374,9 +378,16 @@ async fn save_story(app: tauri::AppHandle, contents: String) -> Result<Option<St
     Ok(Some(path.display().to_string()))
 }
 
-// Read a story project (or a plain text file) the user picks.
+// Read a story project (or a plain text file) the user picks, with its path so
+// the frontend can autosave back to the same file.
+#[derive(serde::Serialize)]
+struct LoadedStory {
+    path: String,
+    text: String,
+}
+
 #[tauri::command]
-async fn load_story(app: tauri::AppHandle) -> Result<Option<String>, String> {
+async fn load_story(app: tauri::AppHandle) -> Result<Option<LoadedStory>, String> {
     use tauri_plugin_dialog::DialogExt;
     let picked = app
         .dialog()
@@ -388,9 +399,18 @@ async fn load_story(app: tauri::AppHandle) -> Result<Option<String>, String> {
         return Ok(None);
     };
     let path = path.into_path().map_err(|e| e.to_string())?;
-    std::fs::read_to_string(&path)
-        .map(Some)
-        .map_err(|e| format!("Could not read the story: {e}"))
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("Could not read the story: {e}"))?;
+    Ok(Some(LoadedStory {
+        path: path.display().to_string(),
+        text,
+    }))
+}
+
+// Write the project back to the file it came from, without a dialog.
+#[tauri::command]
+async fn save_story_to(path: String, contents: String) -> Result<(), String> {
+    std::fs::write(&path, contents).map_err(|e| format!("Could not autosave the story: {e}"))
 }
 
 // Native open dialog + read. Returns the file text, or None if cancelled.
@@ -566,6 +586,7 @@ pub fn run() {
             warm_voices,
             save_session,
             save_story,
+            save_story_to,
             load_story,
             load_session
         ])

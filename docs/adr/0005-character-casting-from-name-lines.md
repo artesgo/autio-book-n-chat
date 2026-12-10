@@ -43,6 +43,7 @@ text, e.g. `ALICE: "Hello there."`.
   existing TTS queue and playback controls work unchanged.
 - Casting applies to readback only; streamed chat replies keep the single
   selected voice.
+- Auto-cast characters disabled, let user pick
 
 ## Consequences
 
@@ -53,6 +54,8 @@ text, e.g. `ALICE: "Hello there."`.
   character name and reused across stories.
 - Mixed narrator/dialogue audio goes through the same queue, reveal and replay
   logic as a single-voice reply.
+- Auto-cast takes away the agency away from the user
+- Auto-cast also messes up what is a character or isn't
 
 **Negative**
 
@@ -62,6 +65,7 @@ text, e.g. `ALICE: "Hello there."`.
 - Character voice mappings accumulate in `localStorage` and are never pruned.
 - Speech starts only after readback is pressed; the cast panel disappears once
   the draft is cleared.
+- Working Auto-cast would have been nice, revisit if name detection works better
 
 ## Alternatives considered
 

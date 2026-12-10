@@ -8,6 +8,8 @@ export type Story = {
   characters: string[];
   /** The source line where each character was first detected, keyed by nameKey. */
   sources: Record<string, string>;
+  /** The editor line index each parsed line came from, so UI rows can look up a speaker. */
+  lineSources: number[];
 };
 
 // A character line is `Name: text`. Names may contain spaces, dots, apostrophes
@@ -246,6 +248,7 @@ export function parseStory(text: string, monikers: string[] = []): Story {
   const lines: StoryLine[] = [];
   const characters: string[] = [];
   const sources: Record<string, string> = {};
+  const lineSources: number[] = [];
   const seen = new Set<string>();
   let latest: string | null = null;
   let previous: string | null = null;
@@ -288,24 +291,31 @@ export function parseStory(text: string, monikers: string[] = []): Story {
     return speaker;
   };
 
-  for (const raw of text.split(/\r?\n/)) {
+  const rawLines = text.split(/\r?\n/);
+  for (let index = 0; index < rawLines.length; index++) {
+    const raw = rawLines[index];
     const line = raw.trim();
     if (!line) continue;
     currentLine = line;
+    // Keep the editor line each parsed line came from, for the composer labels.
+    const push = (speaker: string | null, body: string) => {
+      lines.push({ speaker, text: body });
+      lineSources.push(index);
+    };
 
     const match = CHARACTER_LINE.exec(line);
     const name = match?.[1].trim();
 
     if (match && name && nameKey(name) === "narrator") {
       const body = match[2].trim();
-      lines.push({ speaker: null, text: body });
+      push(null, body);
       rememberMentions(body);
       continue;
     }
 
     if (match && name) {
       const body = match[2].trim();
-      lines.push({ speaker: name, text: body });
+      push(name, body);
       addCharacter(name);
       remember(name);
       replyExpected = false;
@@ -325,11 +335,11 @@ export function parseStory(text: string, monikers: string[] = []): Story {
             replyExpected = true;
           }
           if (speaker) addCharacter(speaker);
-          lines.push({ speaker, text: body });
+          push(speaker, body);
           continue;
         }
         if (!/[\p{L}\p{N}]/u.test(body)) continue; // punctuation between quotes
-        lines.push({ speaker: null, text: body });
+        push(null, body);
         rememberMentions(body);
       }
       // A trailing "said Tomas" re-mentions the speaker, so the next bare quote
@@ -348,9 +358,9 @@ export function parseStory(text: string, monikers: string[] = []): Story {
       continue;
     }
 
-    lines.push({ speaker: null, text: line });
+    push(null, line);
     rememberMentions(line);
   }
 
-  return { lines, characters, sources };
+  return { lines, characters, sources, lineSources };
 }

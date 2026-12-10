@@ -1,8 +1,11 @@
 import { describe, expect, test } from "vitest";
 import {
 	addCharacter,
+	applyPersonas,
 	findCharacter,
+	projectCharacters,
 	removeMoniker,
+	setPersona,
 	storyName,
 } from "../src/characters";
 import { parseStory } from "../src/story";
@@ -100,6 +103,46 @@ describe("Adding characters", () => {
 
 	test("Blank name lists leave the character book untouched", () => {
 		expect(addCharacter(book, ["  ", ""])).toBe(book);
+	});
+});
+
+describe("Character personas", () => {
+	test("Editing a persona creates the character with no voice", () => {
+		expect(setPersona({}, "Mara", "personality", "Wry")).toEqual({
+			mara: { names: ["Mara"], voice: "", personality: "Wry" },
+		});
+		expect(
+			setPersona(book, "Smith", "description", "A thief.").tomas,
+		).toEqual({ ...book.tomas, description: "A thief." });
+	});
+
+	test("Merging names keeps the persona", () => {
+		const withPersona = setPersona(book, "Tomas", "personality", "Loyal");
+		expect(addCharacter(withPersona, ["T. Smith"], "alba").tomas.personality).toBe(
+			"Loyal",
+		);
+	});
+
+	test("Personas travel in the project, voices stay local", () => {
+		const local = {
+			...book,
+			mara: { ...book.mara, personality: "Wry", description: "A thief." },
+		};
+		const stored = projectCharacters(local);
+		expect(stored).toEqual([
+			{ name: "Tomas" },
+			{ name: "Mara", personality: "Wry", description: "A thief." },
+		]);
+		// A fresh machine has no voices; the persona still lands on the right name.
+		const merged = applyPersonas({}, stored);
+		expect(merged.mara).toEqual({
+			names: ["Mara"],
+			voice: "",
+			personality: "Wry",
+			description: "A thief.",
+		});
+		// An existing voice survives the merge.
+		expect(applyPersonas(book, stored).mara.voice).toBe("ryan");
 	});
 });
 

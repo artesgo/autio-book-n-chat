@@ -60,7 +60,8 @@ export function removeMoniker(book: CharacterBook, name: string): CharacterBook 
 }
 
 // Adds names to the character that already owns one of them, otherwise creates
-// one keyed by the first name. A missing voice keeps the existing one.
+// one keyed by the first name. A missing voice keeps the existing one, and a
+// merge never drops the persona.
 export function addCharacter(
 	book: CharacterBook,
 	names: string[],
@@ -97,6 +98,66 @@ export function addCharacter(
 		if (!merged.some((m) => nameKey(m) === nameKey(name))) merged.push(name);
 	return {
 		...book,
-		[key]: { names: merged, voice: voice ?? book[key].voice },
+		[key]: { ...book[key], names: merged, voice: voice ?? book[key].voice },
 	};
+}
+
+// Set one persona field; a name with no character yet joins the book with no
+// voice, because a detected character stays in the cast.
+export function setPersona(
+	book: CharacterBook,
+	name: string,
+	field: "personality" | "description",
+	value: string,
+): CharacterBook {
+	const found = findCharacter(book, name);
+	const key = found?.key ?? nameKey(name);
+	if (!key) return book;
+	const base = found?.character ?? { names: [name], voice: "" };
+	return { ...book, [key]: { ...base, [field]: value } };
+}
+
+/** A character's persona as stored in the story project. */
+export type ProjectCharacter = {
+	name: string;
+	personality?: string;
+	description?: string;
+};
+
+// Personas travel with the story file; voice ids stay on this machine.
+export function projectCharacters(book: CharacterBook): ProjectCharacter[] {
+	const out: ProjectCharacter[] = [];
+	for (const character of Object.values(book)) {
+		const name = character.names[0];
+		if (!name) continue;
+		out.push({
+			name,
+			...(character.personality ? { personality: character.personality } : {}),
+			...(character.description ? { description: character.description } : {}),
+		});
+	}
+	return out;
+}
+
+// Merge a project's personas into the local book, keeping local voices.
+export function applyPersonas(
+	book: CharacterBook,
+	characters: ProjectCharacter[],
+): CharacterBook {
+	let next = book;
+	for (const { name, personality, description } of characters) {
+		if (!personality && !description) continue;
+		if (!findCharacter(next, name)) next = addCharacter(next, [name]);
+		const found = findCharacter(next, name);
+		if (!found) continue;
+		next = {
+			...next,
+			[found.key]: {
+				...found.character,
+				...(personality ? { personality } : {}),
+				...(description ? { description } : {}),
+			},
+		};
+	}
+	return next;
 }

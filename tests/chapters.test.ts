@@ -1,22 +1,69 @@
 import { describe, expect, test } from "vitest";
 import {
   chapterLines,
-  lineSpeaker,
   newChapter,
   parseProject,
   serializeProject,
-  withSpeaker,
 } from "../src/chapters";
 
 describe("Chapter projects", () => {
-  test("A saved project round-trips its chapters, lines and open chapter", () => {
-    const first = newChapter("Arrival", ["The lantern swayed.", 'Mara: "Stay."']);
-    const second = newChapter("Nightfall", ["Tomas: Go."]);
-    const text = serializeProject([first, second], second.id);
+  test("A saved project round-trips lines, plot beats, strings and open chapter", () => {
+    const first = newChapter(
+      "Arrival",
+      [
+        { text: "The lantern swayed." },
+        { text: 'Mara: "Stay."' },
+        { text: "Tomas: Go.", struck: true },
+      ],
+      [
+        { id: "p1", text: "The lantern dies.", y: 20 },
+        { id: "p2", text: "Mara runs.", y: 140, done: true },
+      ],
+    );
+    const second = newChapter(
+      "Nightfall",
+      [{ text: "Tomas: Go." }, { text: "Silence." }],
+      [{ id: "p3", text: "Tomas waits.", y: 16 }],
+    );
+    const text = serializeProject(
+      [first, second],
+      second.id,
+      [
+        { id: "e1", from: "p1", to: "p3" },
+        { id: "e2", from: "p2", to: "p3" },
+      ],
+      [
+        { name: "Mara", personality: "Wry", description: "A thief." },
+        { name: "Tomas", personality: "Loyal" },
+      ],
+    );
     expect(parseProject(text)).toEqual({
       chapters: [
-        { title: "Arrival", lines: ["The lantern swayed.", 'Mara: "Stay."'] },
-        { title: "Nightfall", lines: ["Tomas: Go."] },
+        {
+          title: "Arrival",
+          lines: [
+            { text: "The lantern swayed." },
+            { text: 'Mara: "Stay."' },
+            { text: "Tomas: Go.", struck: true },
+          ],
+          plot: [
+            { id: "p1", text: "The lantern dies.", y: 20 },
+            { id: "p2", text: "Mara runs.", y: 140, done: true },
+          ],
+        },
+        {
+          title: "Nightfall",
+          lines: [{ text: "Tomas: Go." }, { text: "Silence." }],
+          plot: [{ id: "p3", text: "Tomas waits.", y: 16 }],
+        },
+      ],
+      edges: [
+        { id: "e1", from: "p1", to: "p3" },
+        { id: "e2", from: "p2", to: "p3" },
+      ],
+      characters: [
+        { name: "Mara", personality: "Wry", description: "A thief." },
+        { name: "Tomas", personality: "Loyal" },
       ],
       active: 1,
     });
@@ -40,7 +87,15 @@ describe("Chapter projects", () => {
       '{"active":5,"chapters":[{"title":"  ","lines":["a",2,null]},42]}',
     );
     expect(parsed).toEqual({
-      chapters: [{ title: "Untitled", lines: ["a", "", ""] }],
+      chapters: [
+        {
+          title: "Untitled",
+          lines: [{ text: "a" }, { text: "" }, { text: "" }],
+          plot: [],
+        },
+      ],
+      edges: [],
+      characters: [],
       active: 0,
     });
   });
@@ -48,28 +103,77 @@ describe("Chapter projects", () => {
 
 describe("Chapter line splitting", () => {
   test("A text file becomes one editor per line and drops a trailing newline", () => {
-    expect(chapterLines("One\nTwo\n")).toEqual(["One", "Two"]);
-    expect(chapterLines("One\r\nTwo")).toEqual(["One", "Two"]);
-    expect(chapterLines("")).toEqual([""]);
+    expect(chapterLines("One\nTwo\n")).toEqual([
+      { text: "One" },
+      { text: "Two" },
+    ]);
+    expect(chapterLines("One\r\nTwo")).toEqual([{ text: "One" }, { text: "Two" }]);
+    expect(chapterLines("")).toEqual([{ text: "" }]);
+  });
+
+  test("Projects saved before struck lines existed still load", () => {
+    const parsed = parseProject(
+      '{"chapters":[{"title":"Old","lines":["One","Two"]}]}',
+    );
+    expect(parsed?.chapters[0].lines).toEqual([
+      { text: "One" },
+      { text: "Two" },
+    ]);
   });
 });
 
-describe("Inline line speakers", () => {
-  test("The `Name:` prefix names the speaker, and Narrator is none", () => {
-    expect(lineSpeaker("Mara: We should go.")).toBe("Mara");
-    expect(lineSpeaker("Dr. Smith: Hello.")).toBe("Dr. Smith");
-    expect(lineSpeaker("Narrator: The rain fell.")).toBeNull();
-    expect(lineSpeaker("The rain fell.")).toBeNull();
-    expect(lineSpeaker("")).toBeNull();
+describe("Project personas", () => {
+  test("Nameless personas are dropped and bad fields are ignored", () => {
+    const parsed = parseProject(
+      JSON.stringify({
+        chapters: [{ title: "One", lines: ["a"] }],
+        characters: [
+          { name: " Mara ", personality: " Wry ", description: 42 },
+          { name: "", personality: "nobody" },
+          { personality: "no name" },
+        ],
+      }),
+    );
+    expect(parsed?.characters).toEqual([
+      { name: " Mara ", personality: " Wry " },
+    ]);
+  });
+});
+
+describe("Plot map data", () => {
+  test("Strings whose beats are gone, self-links and bad beats are dropped", () => {
+    const parsed = parseProject(
+      JSON.stringify({
+        chapters: [
+          {
+            title: "One",
+            lines: ["a"],
+            plot: [
+              { id: "p1", text: "Beat", y: 10 },
+              { id: "", text: "no id" },
+              { text: "no id either" },
+            ],
+          },
+        ],
+        edges: [
+          { id: "e1", from: "p1", to: "gone" },
+          { id: "e2", from: "p1", to: "p1" },
+          { id: "e3", from: "p1", to: "p1" },
+        ],
+      }),
+    );
+    expect(parsed?.chapters[0].plot).toEqual([{ id: "p1", text: "Beat", y: 10 }]);
+    expect(parsed?.edges).toEqual([]);
   });
 
-  test("Pinning a line rewrites or removes the prefix and keeps the text", () => {
-    expect(withSpeaker("The rain fell.", "Mara")).toBe("Mara: The rain fell.");
-    expect(withSpeaker("Mara: The rain fell.", "Tomas")).toBe(
-      "Tomas: The rain fell.",
-    );
-    expect(withSpeaker('Mara: "Hi," she said.', null)).toBe('"Hi," she said.');
-    expect(withSpeaker("The rain fell.", null)).toBe("The rain fell.");
+  test("A beat keeps its position and done flag across a round-trip", () => {
+    const chapter = newChapter("One", [{ text: "a" }], [
+      { id: "p1", text: "Beat", y: 88, done: true },
+    ]);
+    const parsed = parseProject(serializeProject([chapter], chapter.id));
+    expect(parsed?.chapters[0].plot).toEqual([
+      { id: "p1", text: "Beat", y: 88, done: true },
+    ]);
   });
 });
 

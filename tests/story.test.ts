@@ -45,8 +45,18 @@ describe("Story character lines", () => {
   });
 
   test("Blank lines and empty input produce no story lines", () => {
-    expect(parseStory("")).toEqual({ lines: [], characters: [], sources: {} });
+    expect(parseStory("")).toEqual({
+      lines: [],
+      characters: [],
+      sources: {},
+      lineSources: [],
+    });
     expect(parseStory("\n\n  \n").lines).toEqual([]);
+  });
+
+  test("Each parsed line records the editor line it came from", () => {
+    expect(parseStory("Alice: One.\n\nBob: Two.").lineSources).toEqual([0, 2]);
+    expect(parseStory('"Hi," said Bob.').lineSources).toEqual([0, 0]);
   });
 });
 
@@ -59,6 +69,7 @@ describe("Story dialogue tags", () => {
       ],
       characters: ["Mark"],
       sources: { mark: '"that\'s right" said Mark' },
+      lineSources: [0, 0],
     });
   });
 
@@ -209,6 +220,7 @@ describe("Unattributed quotes", () => {
       lines: [{ speaker: null, text: '"Hello?"' }],
       characters: [],
       sources: {},
+      lineSources: [0],
     });
   });
 });

@@ -607,7 +607,7 @@ button:disabled {
   font-size: 0.82rem;
 }
 
-.cast summary,
+.cast > summary,
 .chapters summary {
   display: flex;
   align-items: center;
@@ -619,12 +619,12 @@ button:disabled {
   list-style: none;
 }
 
-.cast summary::-webkit-details-marker,
+.cast > summary::-webkit-details-marker,
 .chapters summary::-webkit-details-marker {
   display: none;
 }
 
-.cast summary::before,
+.cast > summary::before,
 .chapters summary::before {
   content: "";
   width: 0.4rem;
@@ -635,25 +635,97 @@ button:disabled {
   transition: transform 140ms ease;
 }
 
-.cast[open] summary::before,
+.cast[open] > summary::before,
 .chapters[open] summary::before {
   transform: rotate(45deg);
 }
 
 .cast-grid {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  max-height: 8rem;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-height: 24rem;
   padding-top: 0.55rem;
   overflow-y: auto;
 }
 
 .cast-grid label {
-  flex: 1 1 8rem;
+  display: flex;
+  flex-direction: column;
   gap: 0.25rem;
-  min-width: 7rem;
-  font-size: 0.78rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.cast-narrator {
+  padding: 0 0.15rem 0.15rem;
+}
+
+/* One collapsible section per character; the summary stays scannable when
+   closed, and the persona fields are only as tall as the sidebar allows. */
+.cast-member {
+  border-top: 1px solid var(--border);
+  padding: 0.4rem 0.15rem 0.15rem;
+}
+
+.cast-member > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 400;
+  color: var(--text);
+}
+
+.cast-member > summary::-webkit-details-marker {
+  display: none;
+}
+
+.cast-member > summary::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 0.35rem;
+  height: 0.35rem;
+  border-right: 1.5px solid var(--text-muted);
+  border-bottom: 1.5px solid var(--text-muted);
+  transform: rotate(-45deg);
+  transition: transform 140ms ease;
+}
+
+.cast-member[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.cast-member > label {
+  margin-top: 0.35rem;
+}
+
+.cast-member textarea {
+  resize: vertical;
+  min-height: 2.2rem;
+  font-size: 0.82rem;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.cast-persona-dot {
+  flex: 0 0 auto;
+  width: 0.4rem;
+  height: 0.4rem;
+  border: 1px solid var(--text-muted);
+  border-radius: 50%;
+}
+
+.cast-persona-dot.on {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.cast-voice {
+  margin-left: auto;
+  font-size: 0.72rem;
+  color: var(--text-muted);
 }
 
 .cast-name,
@@ -1284,6 +1356,68 @@ button:disabled {
   color: var(--on-accent);
 }
 
+/* A struck line stays visible but is skipped when the story is performed. */
+.story-line.struck .story-line-text {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.story-line.struck .story-line-reader {
+  opacity: 0.6;
+}
+
+.story-line-strike,
+.story-line-delete,
+.story-line-reword {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  width: 2.7rem;
+  height: 2.7rem;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  line-height: 0;
+}
+
+.story-line-reword {
+  color: var(--text-muted);
+}
+
+.story-line-reword:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.story-line-undo {
+  align-self: flex-start;
+  height: 2.7rem;
+  padding: 0 0.6rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.story-line-strike {
+  color: var(--text-muted);
+}
+
+.story-line-strike.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.story-line-delete {
+  color: var(--text-muted);
+}
+
+.story-line-delete:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 .story-add {
   padding: 0.35rem 0.8rem;
   font-size: 0.78rem;
@@ -1441,15 +1575,43 @@ button:disabled {
   color: var(--accent-ink);
 }
 
-/* Speaker pinned per line in the composer */
-.story-line-speaker {
-  flex: 0 0 auto;
+/* Auto-detected speaker for each composer line */
+.story-line-reader {
+  flex: 0 0 6.5rem;
   align-self: flex-start;
-  width: 7rem;
-  height: 2.7rem;
-  padding: 0 0.35rem;
-  font-size: 0.78rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2.7rem;
+  overflow: hidden;
+  font-size: 0.72rem;
   font-weight: 600;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.story-line-reader::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 0.42rem;
+  height: 0.42rem;
+  border-radius: 50%;
+  background: hsl(var(--reader-h, 215) 60% 45%);
+}
+
+.story-line-reader.is-narrator {
+  color: var(--text-muted);
+}
+
+.story-line-reader.is-narrator::before {
+  background: var(--text-muted);
+}
+
+@media (prefers-color-scheme: dark) {
+  .story-line-reader::before {
+    background: hsl(var(--reader-h, 215) 65% 58%);
+  }
 }
 
 
@@ -1481,3 +1643,261 @@ button:disabled {
     margin-left: auto;
   }
 }
+
+/* Plot map */
+.chapters > summary {
+  width: 100%;
+}
+
+.plot-open {
+  margin-left: auto;
+  padding: 0.12rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  box-shadow: none;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.plot-open:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.plot-check-list,
+.plot-check-list ul {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin: 0.55rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plot-check-list > li {
+  margin-bottom: 0.4rem;
+}
+
+.plot-check-chapter {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.plot-check-list label {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.plot-check-list label.done span {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.plot-check-list input {
+  margin: 0.15rem 0 0;
+}
+
+.plot-modal {
+  width: min(80rem, 96vw);
+  max-width: 96vw;
+  height: min(85vh, 60rem);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.plot-hint {
+  margin: 0.3rem 0 0.75rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.plot-lanes {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.plot-canvas {
+  position: relative;
+}
+
+.plot-columns {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.plot-strings {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  color: var(--accent);
+  pointer-events: none;
+}
+
+.plot-string {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  opacity: 0.75;
+}
+
+.plot-string-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.plot-string-hit:hover + .plot-string {
+  opacity: 1;
+  stroke-width: 2.4;
+}
+
+.plot-lane {
+  position: relative;
+  flex: 0 0 auto;
+  border-right: 1px dashed var(--border);
+}
+
+.plot-lane:last-child {
+  border-right: none;
+}
+
+.plot-lane-title {
+  display: flex;
+  align-items: center;
+  height: 52px;
+  margin: 0;
+  padding: 0 0.75rem;
+  overflow: hidden;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plot-lane-body {
+  position: relative;
+}
+
+.plot-empty {
+  position: absolute;
+  top: 3.4rem;
+  left: 0;
+  right: 0;
+  margin: 0;
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.plot-card {
+  position: absolute;
+  padding: 0.35rem 0.45rem 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  font-size: 0.78rem;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.plot-card:hover {
+  border-color: var(--accent);
+}
+
+.plot-card.done {
+  opacity: 0.7;
+}
+
+.plot-card.done .plot-card-text {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.plot-card.connect-target {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.plot-card-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  margin-bottom: 0.15rem;
+}
+
+.plot-card-tools input[type="checkbox"] {
+  margin: 0 auto 0 0;
+}
+
+.plot-card-tool {
+  width: 1.4rem;
+  height: 1.4rem;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  line-height: 0;
+}
+
+.plot-card-tool:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--accent-ink);
+}
+
+.plot-card-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.plot-card-input {
+  width: 100%;
+  min-height: 3.4rem;
+  padding: 0.25rem;
+  font-size: 0.78rem;
+  resize: vertical;
+}
+
+.plot-add {
+  position: absolute;
+  padding: 0.3rem 0.5rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  box-shadow: none;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-align: left;
+}
+
+.plot-add:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+

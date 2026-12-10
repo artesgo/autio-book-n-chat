@@ -1,7 +1,13 @@
 import { DEFAULT_SILENCE_THRESHOLD } from "./dictation";
 
 /** One character and the names that refer to it. `names[0]` is the label. */
-export type CharacterVoice = { names: string[]; voice: string };
+export type CharacterVoice = {
+  names: string[];
+  voice: string;
+  /** Feeds the reword prompt; empty means the model gets no persona. */
+  personality?: string;
+  description?: string;
+};
 
 export type SavedSettings = {
   engine?: "voicestudio" | "pocket";
@@ -33,7 +39,8 @@ export function loadSettings(): SavedSettings {
       // Older saves stored one name, or only the voice id, per character.
       characterVoices?: Record<
         string,
-        { names?: unknown; name?: string; voice: string } | string
+        { names?: unknown; name?: string; voice: string;
+          personality?: unknown; description?: unknown } | string
       >;
     };
     const { characterVoices: saved, ...rest } = parsed;
@@ -55,6 +62,12 @@ export function loadSettings(): SavedSettings {
       migrated[key] = {
         names: names.length ? names : [key],
         voice: value.voice,
+        ...(typeof value.personality === "string"
+          ? { personality: value.personality }
+          : {}),
+        ...(typeof value.description === "string"
+          ? { description: value.description }
+          : {}),
       };
     }
     return { ...rest, characterVoices: migrated };
