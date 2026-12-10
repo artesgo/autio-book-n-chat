@@ -926,10 +926,6 @@ button:disabled {
   color: var(--accent-ink);
 }
 
-.fab.readback {
-  color: var(--accent-ink);
-}
-
 .fab.stream {
   color: var(--stream-ink);
 }
@@ -1135,6 +1131,31 @@ button:disabled {
   font-size: 0.85rem;
 }
 
+.character-names {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  align-items: center;
+}
+
+.character-names .character-name {
+  flex: none;
+  cursor: pointer;
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  font-size: 0.85rem;
+  overflow: visible;
+  white-space: normal;
+}
+
+.character-names .character-name:hover {
+  text-decoration: underline;
+}
+
 @media (prefers-color-scheme: dark) {
   .cast-name::before,
   .character-name::before,
@@ -1314,10 +1335,52 @@ button:disabled {
   padding-right: 0.25rem;
 }
 
+/* A short story hugs the bottom like the chat log; the auto margin collapses
+   to zero once the lines overflow and scrolling takes over. */
+.story-lines > .story-line:first-child {
+  margin-top: auto;
+}
+
 .story-line {
   display: flex;
   align-items: flex-start;
   gap: 0.5rem;
+}
+
+/* The line being read aloud is marked so the composer shows what is playing. */
+.story-line.reading {
+  background: var(--accent-soft);
+  border-radius: var(--radius);
+}
+
+/* Lines not yet read during a composer readback stay hidden, revealed as read. */
+.story-line.hidden {
+  display: none;
+}
+
+.story-split-offer {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-size: 0.85rem;
+}
+
+.story-split-offer button {
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: var(--radius);
+  padding: 0.3rem 0.7rem;
+  font-size: 0.85rem;
+}
+
+.story-split-offer button:hover {
+  background: var(--surface-2);
 }
 
 .story-line-text {
@@ -1362,7 +1425,8 @@ button:disabled {
   color: var(--text-muted);
 }
 
-.story-line.struck .story-line-reader {
+.story-line.struck .story-line-reader,
+.story-line.struck .story-line-reader-select {
   opacity: 0.6;
 }
 
@@ -1451,6 +1515,25 @@ button:disabled {
   border-color: transparent;
   background: var(--accent-hover);
   color: var(--on-accent);
+}
+
+.story-perform-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+/* The pause button sits beside "Read aloud" but stays quiet until needed. */
+.story-pause {
+  background: transparent;
+  border-color: var(--border-strong);
+  color: var(--text-muted);
+}
+
+.story-pause:hover:not(:disabled) {
+  background: transparent;
+  border-color: var(--border-strong);
+  color: var(--text);
 }
 
 .story-side {
@@ -1608,9 +1691,30 @@ button:disabled {
   background: var(--text-muted);
 }
 
+/* The speaker dropdown replaces the auto-detected label. It keeps the
+   reader's colour on its edge so each line still shows who reads it. */
+.story-line-reader-select {
+  flex: 0 0 7rem;
+  align-self: flex-start;
+  min-height: 2.7rem;
+  padding: 0.4em 0.6em;
+  font-size: 0.72rem;
+  font-weight: 600;
+  border-left: 3px solid hsl(var(--reader-h, 215) 60% 45%);
+  cursor: pointer;
+}
+
+.story-line-reader-select.is-narrator {
+  color: var(--text-muted);
+  border-left-color: var(--text-muted);
+}
+
 @media (prefers-color-scheme: dark) {
   .story-line-reader::before {
     background: hsl(var(--reader-h, 215) 65% 58%);
+  }
+  .story-line-reader-select {
+    border-left-color: hsl(var(--reader-h, 215) 65% 58%);
   }
 }
 
@@ -1649,7 +1753,8 @@ button:disabled {
   width: 100%;
 }
 
-.plot-open {
+.plot-open,
+.characters-open {
   margin-left: auto;
   padding: 0.12rem 0.5rem;
   border: 1px solid var(--border);
@@ -1661,7 +1766,8 @@ button:disabled {
   color: var(--text-muted);
 }
 
-.plot-open:hover:not(:disabled) {
+.plot-open:hover:not(:disabled),
+.characters-open:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent-ink);
 }
