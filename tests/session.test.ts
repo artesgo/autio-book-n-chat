@@ -52,6 +52,29 @@ describe("Session round trip", () => {
     };
     expect(parseSession(JSON.stringify(file))).toEqual(file);
   });
+
+  test("A composer readback stays marked so it is hidden from the chat", () => {
+    const file = {
+      format: SESSION_FORMAT,
+      version: SESSION_VERSION,
+      exportedAt: "2026-12-04T12:00:00.000Z",
+      messages: [
+        {
+          role: "assistant",
+          content: "Once.",
+          readback: true,
+          composer: true,
+          sentences: [{ text: "Once.", audio: null }],
+        },
+      ],
+    };
+    expect(parseSession(JSON.stringify(file))).toEqual(file);
+    expect(
+      parseSession(
+        JSON.stringify({ ...file, messages: [{ role: "assistant", content: "Hi." }] }),
+      ).messages[0].composer,
+    ).toBeUndefined();
+  });
 });
 
 describe("Session validation", () => {

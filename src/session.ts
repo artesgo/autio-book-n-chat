@@ -11,6 +11,8 @@ export type SessionMessage = {
   role: "user" | "assistant";
   content: string;
   readback?: boolean;
+  /** Readback started in the composer; it is kept out of the chat log. */
+  composer?: boolean;
   sentences?: SessionSentence[];
 };
 export type SessionFile = {
@@ -50,6 +52,7 @@ function parseMessage(raw: unknown, index: number): SessionMessage {
 
   const message: SessionMessage = { role: raw.role, content: raw.content };
   if (raw.readback === true) message.readback = true;
+  if (raw.composer === true) message.composer = true;
 
   if (raw.sentences !== undefined) {
     if (!Array.isArray(raw.sentences))

@@ -356,6 +356,43 @@ async fn save_session(app: tauri::AppHandle, contents: String) -> Result<Option<
     Ok(Some(path.display().to_string()))
 }
 
+// Save the composer's chapter project to the file the user picks.
+#[tauri::command]
+async fn save_story(app: tauri::AppHandle, contents: String) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("Story project", &["json"])
+        .set_file_name("story.json")
+        .blocking_save_file();
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&path, contents).map_err(|e| format!("Could not save the story: {e}"))?;
+    Ok(Some(path.display().to_string()))
+}
+
+// Read a story project (or a plain text file) the user picks.
+#[tauri::command]
+async fn load_story(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("Story project", &["json"])
+        .add_filter("Text", &["txt", "md"])
+        .blocking_pick_file();
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    std::fs::read_to_string(&path)
+        .map(Some)
+        .map_err(|e| format!("Could not read the story: {e}"))
+}
+
 // Native open dialog + read. Returns the file text, or None if cancelled.
 #[tauri::command]
 async fn load_session(app: tauri::AppHandle) -> Result<Option<String>, String> {
@@ -528,6 +565,8 @@ pub fn run() {
             warm_lm,
             warm_voices,
             save_session,
+            save_story,
+            load_story,
             load_session
         ])
         .build(tauri::generate_context!())

@@ -1,50 +1,66 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import "./App.css";
 import {
-  addCharacter,
-  findCharacter,
-  nameKey,
-  removeMoniker,
-  storyName,
-  type CharacterBook,
+	addCharacter,
+	findCharacter,
+	nameKey,
+	removeMoniker,
+	storyName,
+	type CharacterBook,
 } from "./characters";
 import {
-  calibrateSilence,
-  METER_THRESHOLD_PERCENT,
-  meterFill,
-  rms,
+	calibrateSilence,
+	METER_THRESHOLD_PERCENT,
+	meterFill,
+	rms,
 } from "./dictation";
 import {
-  findSentence,
-  holdsPlayback,
-  readOut,
-  sentenceRead,
-  sentencesLeft,
-  type Playback,
+	findSentence,
+	holdsPlayback,
+	readOut,
+	sentenceRead,
+	sentencesLeft,
+	type Playback,
 } from "./playback";
 import { takeSentences } from "./sentences";
 import {
-  base64ToBytes,
-  bytesToBase64,
-  parseSession,
-  SESSION_FORMAT,
-  SESSION_VERSION,
-  type SessionFile,
+	base64ToBytes,
+	bytesToBase64,
+	parseSession,
+	SESSION_FORMAT,
+	SESSION_VERSION,
+	type SessionFile,
 } from "./session";
 import {
-  loadProgress,
-  loadReaders,
-  loadSettings,
-  loadSilenceThreshold,
-  loadVolume,
-  saveProgress,
-  saveReaders,
-  saveSettings,
-  saveSilenceThreshold,
-  saveVolume,
+	loadProgress,
+	loadReaders,
+	loadSettings,
+	loadSilenceThreshold,
+	loadVolume,
+	saveProgress,
+	saveReaders,
+	saveSettings,
+	saveSilenceThreshold,
+	saveVolume,
 } from "./settings";
 import { parseStory } from "./story";
+import {
+	chapterLines,
+	lineSpeaker,
+	newChapter,
+	parseProject,
+	serializeProject,
+	withSpeaker,
+	type Chapter,
+} from "./chapters";
 
 // A pause this long after speech ends the utterance and sends it to transcribe.
 const SILENCE_MS = 1200;
@@ -90,6 +106,8 @@ type ChatMessage = {
 	sentences?: Sentence[];
 	revealed?: number;
 	readback?: boolean;
+	// Readback started in the composer; it plays but stays out of the chat log.
+	composer?: boolean;
 };
 type ChatEvent = { delta?: string | null; done: boolean };
 
@@ -129,7 +147,9 @@ function App() {
 		const saved = loadSettings().pocketVoice;
 		return POCKET_VOICES.some(([id]) => id === saved) ? saved! : "alba";
 	});
-	const [narratorVoice, setNarratorVoice] = useState(() => loadSettings().narratorVoice ?? "");
+	const [narratorVoice, setNarratorVoice] = useState(
+		() => loadSettings().narratorVoice ?? "",
+	);
 	const [characterVoices, setCharacterVoices] = useState<CharacterBook>(
 		() => loadSettings().characterVoices ?? {},
 	);
@@ -139,6 +159,10 @@ function App() {
 	const [preloadStatus, setPreloadStatus] = useState<
 		"idle" | "running" | "done" | "error"
 	>("idle");
+	const [preloadProgress, setPreloadProgress] = useState<{
+		voice: string;
+		left: number;
+	} | null>(null);
 	const [charactersOpen, setCharactersOpen] = useState(false);
 	// A story name waiting to be cast, with the voice the user picked for it.
 	const [pendingMoniker, setPendingMoniker] = useState<{
@@ -153,6 +177,8 @@ function App() {
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [exporting, setExporting] = useState(false);
+	const [savingStory, setSavingStory] = useState(false);
+	const [loadingStory, setLoadingStory] = useState(false);
 	const [volume, setVolume] = useState(loadVolume);
 	const [ttsBusy, setTtsBusy] = useState(0);
 	const [pendingTts, setPendingTts] = useState<Record<number, number>>({});
@@ -168,13 +194,42 @@ function App() {
 	const [vsUp, setVsUp] = useState<boolean | null>(null);
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
 	const [draft, setDraft] = useState("");
+	// The composer is a separate workspace from the chat; each keeps its own text.
+	const [view, setView] = useState<"chat" | "composer">("chat");
+	// One editor per story line, so each line can be played from.
+	const [chapters, setChapters] = useState<Chapter[]>(() => [
+		newChapter("Chapter 1"),
+	]);
+	const [activeChapterId, setActiveChapterId] = useState(chapters[0].id);
+	const activeChapter =
+		chapters.find((c) => c.id === activeChapterId) ?? chapters[0];
+	const storyLines = activeChapter.lines;
+	// Edit the open chapter's lines without disturbing the others.
+	function setStoryLines(update: string[] | ((old: string[]) => string[])) {
+		setChapters((old) =>
+			old.map((chapter) =>
+				chapter.id === activeChapter.id
+					? {
+							...chapter,
+							lines:
+								typeof update === "function"
+									? update(chapter.lines)
+									: update,
+						}
+					: chapter,
+			),
+		);
+	}
+	const story = useMemo(() => storyLines.join("\n"), [storyLines]);
+	const hasStory = chapters.some((c) => c.lines.some((line) => line.trim()));
 	const knownMonikers = useMemo(
 		() => Object.values(characterVoices).flatMap((c) => c.names),
 		[characterVoices],
 	);
+	const activeText = view === "composer" ? story : draft;
 	const storyCast = useMemo(
-		() => parseStory(draft, knownMonikers),
-		[draft, knownMonikers],
+		() => parseStory(activeText, knownMonikers),
+		[activeText, knownMonikers],
 	);
 	const [playback, setPlayback] = useState<Playback | null>(null);
 	const [paused, setPaused] = useState(false);
@@ -201,6 +256,7 @@ function App() {
 	const sessionId = useRef(0);
 	const ttsQueue = useRef<Promise<void>>(Promise.resolve());
 	const messagesRef = useRef(messages);
+	const lineRefs = useRef<(HTMLTextAreaElement | null)[]>([]);
 
 	useEffect(() => {
 		// Check LM Studio once at launch; a later chat failure marks it offline.
@@ -237,28 +293,68 @@ function App() {
 	}, []);
 
 	useEffect(() => {
-		saveSettings({ engine, model, voice, pocketVoice, chatModel, narratorVoice, preloadVoices, characterVoices });
-	}, [engine, model, voice, pocketVoice, chatModel, narratorVoice, preloadVoices, characterVoices]);
+		saveSettings({
+			engine,
+			model,
+			voice,
+			pocketVoice,
+			chatModel,
+			narratorVoice,
+			preloadVoices,
+			characterVoices,
+		});
+	}, [
+		engine,
+		model,
+		voice,
+		pocketVoice,
+		chatModel,
+		narratorVoice,
+		preloadVoices,
+		characterVoices,
+	]);
+
+	// Warm the chosen VoiceStudio voices. Each voice is loaded by a tiny
+	// synthesis request; the audio is discarded. One voice per call so the
+	// status can name the voice being warmed.
+	const warmVoices = useCallback(async () => {
+		if (engine !== "voicestudio" || !model) return;
+		const wanted = preloadVoices.filter((id) =>
+			voices.some((v) => v.voice_id === id),
+		);
+		if (!wanted.length) return;
+		setPreloadStatus("running");
+		let failed = false;
+		for (const [i, id] of wanted.entries()) {
+			const name = voices.find((v) => v.voice_id === id)?.name ?? id;
+			setPreloadProgress({ voice: name, left: wanted.length - i - 1 });
+			try {
+				await invoke("warm_voices", { model, voices: [id] });
+			} catch {
+				failed = true;
+			}
+		}
+		setPreloadStatus(failed ? "error" : "done");
+	}, [engine, model, preloadVoices, voices]);
 
 	// Warm the chosen VoiceStudio voices once, as soon as their list arrives.
-	// Each voice is loaded by a tiny synthesis request; the audio is discarded.
 	useEffect(() => {
-		if (preloaded.current || engine !== "voicestudio" || !model) return;
+		if (preloaded.current) return;
 		const wanted = preloadVoices.filter((id) =>
 			voices.some((v) => v.voice_id === id),
 		);
 		if (!wanted.length) return;
 		preloaded.current = true;
-		setPreloadStatus("running");
-		invoke("warm_voices", { model, voices: wanted })
-			.then(() => setPreloadStatus("done"))
-			.catch(() => setPreloadStatus("error"));
-	}, [voices, engine, model, preloadVoices]);
+		warmVoices();
+	}, [voices, engine, model, preloadVoices, warmVoices]);
 
 	// Let the "voices ready" note fade; a failure stays long enough to notice.
 	useEffect(() => {
 		if (preloadStatus !== "done" && preloadStatus !== "error") return;
-		const timer = setTimeout(() => setPreloadStatus("idle"), 8000);
+		const timer = setTimeout(() => {
+			setPreloadStatus("idle");
+			setPreloadProgress(null);
+		}, 8000);
 		return () => clearTimeout(timer);
 	}, [preloadStatus]);
 
@@ -605,30 +701,46 @@ function App() {
 		}
 	}
 
-	// Readback: speak the draft directly with the selected TTS engine, no LM Studio.
-	function readback() {
-		const input = draft.trim();
-		if (!input || busy) return;
+	// Speak story lines into a new readback message, starting at input line
+	// `fromLine`. The whole text is parsed so cross-line attribution stays intact.
+	function perform(
+		lines: string[],
+		fromLine = 0,
+		clearDraft = false,
+		composer = false,
+	) {
+		const text = lines.join("\n").trim();
+		if (!text || busy) return;
+		if (!lines.slice(fromLine).some((line) => line.trim())) return;
 		setMode("readback");
+		const parsed = parseStory(text, knownMonikers);
+		// Parsing is a forward pass, so parsing the lines above a line tells us
+		// how many parsed lines come before it.
+		const before =
+			fromLine > 0
+				? parseStory(lines.slice(0, fromLine).join("\n"), knownMonikers).lines
+						.length
+				: 0;
 		const at = messages.length;
 		setMessages([
 			...messages,
-			{ role: "assistant", content: "", readback: true },
+			{ role: "assistant", content: "", readback: true, composer },
 		]);
-		setDraft("");
+		if (clearDraft) setDraft("");
 		setError("");
 		setPlayback({ msg: at, index: 0 });
 		setPaused(false);
 		modalClip.current?.pause();
-		const parsed = parseStory(input, knownMonikers);
 		// Plain text keeps the old behavior: the whole draft with the current voice.
 		if (parsed.characters.length === 0) {
-			const [sentences] = takeSentences(`${input}\n`); // flushes the last sentence
+			const [sentences] = takeSentences(
+				`${lines.slice(fromLine).join("\n")}\n`, // flushes the last sentence
+			);
 			sentences.forEach((s) => enqueueSpeech(at, s));
 			return;
 		}
 		// Cast story lines; unlabelled lines and `Narrator:` use the narrator voice.
-		for (const line of parsed.lines) {
+		for (const line of parsed.lines.slice(before)) {
 			const voice = line.speaker
 				? characterVoiceId(line.speaker)
 				: narratorVoiceId;
@@ -647,6 +759,58 @@ function App() {
 		}
 	}
 
+	// Readback: speak the draft directly with the selected TTS engine, no LM Studio.
+	function readback() {
+		perform(draft.split(/\r?\n/), 0, true);
+	}
+
+	// Speak the composer's story from one of its lines.
+	function playStory(fromLine = 0) {
+		perform(storyLines, fromLine, false, true);
+	}
+
+	// Insert a blank line after `index` and put the cursor in it.
+	function addLineAt(index: number) {
+		setStoryLines((old) => {
+			const next = [...old];
+			next.splice(index + 1, 0, "");
+			return next;
+		});
+		setTimeout(() => lineRefs.current[index + 1]?.focus(), 0);
+	}
+
+	// Pin a line to a character, or back to narration, by rewriting its `Name:`
+	// prefix, which is what the story parser already understands.
+	function assignLineSpeaker(index: number, name: string | null) {
+		setStoryLines((old) =>
+			old.map((text, k) => (k === index ? withSpeaker(text, name) : text)),
+		);
+	}
+
+	// Open a chapter in the editor; the others stay untouched.
+	function loadChapter(id: string) {
+		setActiveChapterId(id);
+	}
+
+	function addChapter() {
+		const chapter = newChapter(`Chapter ${chapters.length + 1}`);
+		setChapters((old) => [...old, chapter]);
+		setActiveChapterId(chapter.id);
+	}
+
+	function renameChapter(title: string) {
+		setChapters((old) =>
+			old.map((c) => (c.id === activeChapter.id ? { ...c, title } : c)),
+		);
+	}
+
+	function removeChapter(id: string) {
+		if (chapters.length <= 1) return;
+		const next = chapters.filter((c) => c.id !== id);
+		setChapters(next);
+		if (id === activeChapter.id) setActiveChapterId(next[0].id);
+	}
+
 	// Export the transcript and every generated clip so the same audio can be
 	// played again later without calling TTS.
 	async function exportSession() {
@@ -663,12 +827,12 @@ function App() {
 						role: m.role,
 						content: m.content,
 						readback: m.readback,
+						...(m.composer ? { composer: true } : {}),
 						sentences: m.sentences
 							? await Promise.all(
 									m.sentences.map(async (s) => {
 										const reader = s.reader ? { reader: s.reader } : {};
-										if (!s.url)
-											return { text: s.text, audio: null, ...reader };
+										if (!s.url) return { text: s.text, audio: null, ...reader };
 										const blob = await (await fetch(s.url)).blob();
 										return {
 											text: s.text,
@@ -691,6 +855,50 @@ function App() {
 		}
 	}
 
+	// Save every chapter, plus which one is open, to a project file.
+	async function saveStory() {
+		if (!hasStory || savingStory) return;
+		setSavingStory(true);
+		setError("");
+		try {
+			await invoke("save_story", {
+				contents: serializeProject(chapters, activeChapter.id),
+			});
+		} catch (err) {
+			setError(String(err));
+		} finally {
+			setSavingStory(false);
+		}
+	}
+
+	// Load a project, or import a plain text file as a single chapter.
+	async function loadStory() {
+		if (loadingStory) return;
+		setLoadingStory(true);
+		setError("");
+		try {
+			const text = await invoke<string | null>("load_story");
+			if (text === null) return; // cancelled
+			if (hasStory && !window.confirm("Replace the current chapters?")) return;
+			const project = parseProject(text);
+			if (project) {
+				const loaded = project.chapters.map((c) =>
+					newChapter(c.title, c.lines.length ? c.lines : [""]),
+				);
+				setChapters(loaded);
+				setActiveChapterId(loaded[Math.min(project.active, loaded.length - 1)].id);
+			} else {
+				const chapter = newChapter("Imported story", chapterLines(text));
+				setChapters([chapter]);
+				setActiveChapterId(chapter.id);
+			}
+		} catch (err) {
+			setError(String(err));
+		} finally {
+			setLoadingStory(false);
+		}
+	}
+
 	async function importSession() {
 		if (busy || ttsBusy > 0) {
 			setError("Wait for the current reply to finish before importing.");
@@ -708,6 +916,7 @@ function App() {
 				role: m.role,
 				content: m.content,
 				readback: m.readback,
+				composer: m.composer,
 				sentences: m.sentences?.map((s) => {
 					const reader = s.reader ? { reader: s.reader } : {};
 					if (!s.audio) return { text: s.text, url: "", ...reader };
@@ -931,7 +1140,10 @@ function App() {
 	// characters speak with it until another voice is picked.
 	const storyVoices =
 		engine === "pocket"
-			? POCKET_VOICES.map(([id, language]) => ({ id, label: `${id} (${language})` }))
+			? POCKET_VOICES.map(([id, language]) => ({
+					id,
+					label: `${id} (${language})`,
+				}))
 			: voices.length > 0
 				? voices.map((v) => ({ id: v.voice_id, label: v.name }))
 				: [{ id: voice, label: voice || "default" }];
@@ -991,15 +1203,98 @@ function App() {
 			return true;
 		})
 		.map((name) => storyName(characterVoices, name));
+	// Everyone a composer line can be pinned to: the cast plus saved characters.
+	const speakerOptions = [...castCharacters];
+	for (const character of Object.values(characterVoices)) {
+		const name = character.names[0];
+		if (name && !speakerOptions.some((n) => nameKey(n) === nameKey(name)))
+			speakerOptions.push(name);
+	}
 	const characterEntries = Object.entries(characterVoices);
 	const pendingSource = pendingMoniker
 		? storyCast.sources[nameKey(pendingMoniker.name)]
 		: "";
 
+	// Shared by the chat dock and the composer so either view can cast the text.
+	const castPanel =
+		castCharacters.length > 0 ? (
+			<details
+				className="cast"
+				open
+				onKeyDown={(e) => {
+					// Enter on a select would submit the form and send the draft.
+					if (e.key === "Enter") e.preventDefault();
+				}}
+			>
+				<summary>Story cast ({castCharacters.length})</summary>
+				<div className="cast-grid">
+					<label>
+						<span className="cast-name is-narrator">Narrator</span>
+						<select
+							value={narratorVoiceId}
+							onChange={(e) => setNarratorVoice(e.target.value)}
+						>
+							{storyVoices.map((v) => (
+								<option key={v.id} value={v.id}>
+									{v.label}
+								</option>
+							))}
+						</select>
+					</label>
+					{castCharacters.map((name) => (
+						<label
+							key={name}
+							title={
+								findCharacter(characterVoices, name)
+									? undefined
+									: storyCast.sources[nameKey(name)]
+							}
+						>
+							<span
+								className="cast-name"
+								style={
+									{
+										"--reader-h": readerHue(name),
+									} as React.CSSProperties
+								}
+							>
+								{name}
+							</span>
+							<select
+								value={
+									findCharacter(characterVoices, name)
+										? characterVoiceId(name)
+										: NARRATOR_OPTION
+								}
+								onChange={(e) => {
+									if (e.target.value === NARRATOR_OPTION)
+										unassignMoniker(name);
+									else castStoryVoice(name, e.target.value);
+								}}
+							>
+								<option value={NARRATOR_OPTION}>Narrator</option>
+								{storyVoices.map((v) => (
+									<option key={v.id} value={v.id}>
+										{v.label}
+									</option>
+								))}
+							</select>
+						</label>
+					))}
+				</div>
+				<p className="cast-hint">
+					Lines written as Name: ... use that character's voice. Quotes use a
+					said Name tag or the last character mentioned; other text is
+					narration. Characters start on Narrator; pick a voice to cast them, or
+					pick Narrator to keep a name out of the cast.
+				</p>
+			</details>
+		) : null;
+
 	return (
 		<main className="container">
 			<header className="topbar">
-				<h1>VoiceStudio</h1>
+				<h1>StoryChatter</h1>
 				{preloadStatus !== "idle" && (
 					<span
 						className={`preload-status ${preloadStatus}`}
@@ -1007,210 +1302,307 @@ function App() {
 						aria-live="polite"
 					>
 						{preloadStatus === "running"
-							? "Warming voices…"
+							? preloadProgress
+								? `Warming ${preloadProgress.voice}…${
+										preloadProgress.left ? ` ${preloadProgress.left} left` : ""
+									}`
+								: "Warming voices…"
 							: preloadStatus === "done"
 								? "Voices ready"
 								: "Voice pre-load failed"}
 					</span>
 				)}
 				<div className="session-actions">
-					<label
-						className="reader-toggle"
-						title="Show which character reads each line"
-					>
-						<input
-							type="checkbox"
-							checked={showReaders}
-							onChange={(e) => {
-								setShowReaders(e.target.checked);
-								saveReaders(e.target.checked);
-							}}
-						/>
-						Readers
-					</label>
-					<button
-						type="button"
-						className="session-action"
-						onClick={exportSession}
-						disabled={!messages.length || exporting}
-						title="Export the transcript and generated audio"
-					>
-						{exporting ? "Exporting…" : "Export"}
-					</button>
-					<button
-						type="button"
-						className="session-action"
-						onClick={importSession}
-						disabled={busy || ttsBusy > 0 || exporting}
-						title="Import a previously exported session"
-					>
-						Import
-					</button>
+					{view === "chat" ? (
+						<>
+							<label
+								className="reader-toggle"
+								title="Show which character reads each line"
+							>
+								<input
+									type="checkbox"
+									checked={showReaders}
+									onChange={(e) => {
+										setShowReaders(e.target.checked);
+										saveReaders(e.target.checked);
+									}}
+								/>
+								Readers
+							</label>
+							<button
+								type="button"
+								className="session-action"
+								onClick={exportSession}
+								disabled={!messages.length || exporting}
+								title="Export the transcript and generated audio"
+							>
+								{exporting ? "Exporting…" : "Export"}
+							</button>
+							<button
+								type="button"
+								className="session-action"
+								onClick={importSession}
+								disabled={busy || ttsBusy > 0 || exporting}
+								title="Import a previously exported session"
+							>
+								Import
+							</button>
+						</>
+					) : (
+						<>
+							<button
+								type="button"
+								className="session-action"
+								onClick={loadStory}
+								disabled={loadingStory || savingStory}
+								title="Load a chapter project from a file"
+							>
+								{loadingStory ? "Loading…" : "Load project"}
+							</button>
+							<button
+								type="button"
+								className="session-action"
+								onClick={saveStory}
+								disabled={!hasStory || savingStory || loadingStory}
+								title="Save all chapters to a project file"
+							>
+								{savingStory ? "Saving…" : "Save project"}
+							</button>
+						</>
+					)}
 				</div>
 			</header>
 
-			<form className="chat" onSubmit={send}>
-				<div className="log-wrap">
+			<nav className="tabs" role="tablist" aria-label="View">
+				<button
+					type="button"
+					role="tab"
+					aria-selected={view === "chat"}
+					onClick={() => setView("chat")}
+				>
+					Chat
+				</button>
+				<button
+					type="button"
+					role="tab"
+					aria-selected={view === "composer"}
+					onClick={() => setView("composer")}
+				>
+					Composer
+				</button>
+			</nav>
+
+			{error && !settingsOpen && <p className="error">{error}</p>}
+
+			{clip && <audio ref={audio} src={clip} />}
+
+			{view === "chat" ? (
+				<form className="chat" onSubmit={send}>
+					<div className="log-wrap">
 					<div className="log" ref={log} onScroll={onLogScroll}>
-					{messages.map((m, i) => (
-						<div
-							key={i}
-							className={`msg ${m.role}${readOut(m, i, playback, busy, ttsBusy) ? " read-out" : ""}`}
-						>
-							<strong>
-								{m.role === "user" ? "You" : m.readback ? "Readback" : voiceName}
-							</strong>
-							<div>
-								{m.sentences?.length ? (
-									m.sentences.slice(0, m.revealed ?? 0).map((s, k) => (
-										<div className="sentence" key={k}>
-											{showReaders && s.reader && (
-												<span
-													className="sentence-reader"
-													title={`Read by ${s.reader}`}
-													style={
-														{
-															"--reader-h": readerHue(s.reader),
-														} as React.CSSProperties
+						{messages.map((m, i) =>
+							m.composer ? null : (
+							<div
+								key={i}
+								className={`msg ${m.role}${readOut(m, i, playback, busy, ttsBusy) ? " read-out" : ""}`}
+							>
+								<strong>
+									{m.role === "user"
+										? "You"
+										: m.readback
+											? "Readback"
+											: voiceName}
+								</strong>
+								<div>
+									{m.sentences?.length ? (
+										m.sentences.slice(0, m.revealed ?? 0).map((s, k) => (
+											<div className="sentence" key={k}>
+												{showReaders && s.reader && (
+													<span
+														className="sentence-reader"
+														title={`Read by ${s.reader}`}
+														style={
+															{
+																"--reader-h": readerHue(s.reader),
+															} as React.CSSProperties
+														}
+													>
+														{s.reader}
+													</span>
+												)}
+												<p
+													className={
+														sentenceRead(m, i, k, playback, busy, ttsBusy)
+															? "read"
+															: undefined
 													}
 												>
-													{s.reader}
-												</span>
-											)}
-											<p
-												className={
-													sentenceRead(m, i, k, playback, busy, ttsBusy)
-														? "read"
-														: undefined
-												}
+													{s.text}
+												</p>
+												{s.url && (
+													<button
+														type="button"
+														className="sentence-play"
+														aria-label={`Play from sentence ${k + 1}`}
+														title="Play from here"
+														onClick={() => playFrom(i, k)}
+													>
+														<svg
+															viewBox="0 0 24 24"
+															width="12"
+															height="12"
+															fill="currentColor"
+															aria-hidden="true"
+														>
+															<path d="M8 5v14l11-7z" />
+														</svg>
+													</button>
+												)}
+											</div>
+										))
+									) : (
+										<p className={isLoading(i) ? "reading" : ""}>{m.content}</p>
+									)}
+								</div>
+								{m.role === "assistant" &&
+								(m.sentences?.some((s) => s.url) || isLoading(i)) ? (
+									<div className="msg-foot">
+										{m.sentences?.some((s) => s.url) ? (
+											<button
+												type="button"
+												className="msg-play"
+												aria-label={isSpeaking(i) ? "Pause" : "Replay message"}
+												title={isSpeaking(i) ? "Pause" : "Replay message"}
+												onClick={() => toggleMessage(i)}
 											>
-												{s.text}
-											</p>
-											{s.url && (
-												<button
-													type="button"
-													className="sentence-play"
-													aria-label={`Play from sentence ${k + 1}`}
-													title="Play from here"
-													onClick={() => playFrom(i, k)}
-												>
+												{isSpeaking(i) ? (
 													<svg
 														viewBox="0 0 24 24"
-														width="12"
-														height="12"
+														width="16"
+														height="16"
+														fill="currentColor"
+														aria-hidden="true"
+													>
+														<path d="M6 5h4v14H6zM14 5h4v14h-4z" />
+													</svg>
+												) : (
+													<svg
+														viewBox="0 0 24 24"
+														width="16"
+														height="16"
 														fill="currentColor"
 														aria-hidden="true"
 													>
 														<path d="M8 5v14l11-7z" />
 													</svg>
-												</button>
-											)}
-										</div>
-									))
-								) : (
-									<p className={isLoading(i) ? "reading" : ""}>
-										{m.content}
-									</p>
-								)}
-							</div>
-							{m.role === "assistant" &&
-							(m.sentences?.some((s) => s.url) || isLoading(i)) ? (
-								<div className="msg-foot">
-									{m.sentences?.some((s) => s.url) ? (
-										<button
-											type="button"
-											className="msg-play"
-											aria-label={isSpeaking(i) ? "Pause" : "Replay message"}
-											title={isSpeaking(i) ? "Pause" : "Replay message"}
-											onClick={() => toggleMessage(i)}
-										>
-											{isSpeaking(i) ? (
-												<svg
-													viewBox="0 0 24 24"
-													width="16"
-													height="16"
-													fill="currentColor"
-													aria-hidden="true"
-												>
-													<path d="M6 5h4v14H6zM14 5h4v14h-4z" />
-												</svg>
-											) : (
-												<svg
-													viewBox="0 0 24 24"
-													width="16"
-													height="16"
-													fill="currentColor"
-													aria-hidden="true"
-												>
-													<path d="M8 5v14l11-7z" />
-												</svg>
-											)}
-										</button>
-									) : null}
-									{m.sentences &&
-									(m.revealed ?? 0) < m.sentences.length ? (
-										<button
-											type="button"
-											className="msg-play msg-expand"
-											aria-label="Show all sentences"
-											title="Show all sentences"
-											onClick={() => expandMessage(i)}
-										>
-											<svg
-												viewBox="0 0 24 24"
-												width="16"
-												height="16"
-												fill="currentColor"
-												aria-hidden="true"
+												)}
+											</button>
+										) : null}
+										{m.sentences && (m.revealed ?? 0) < m.sentences.length ? (
+											<button
+												type="button"
+												className="msg-play msg-expand"
+												aria-label="Show all sentences"
+												title="Show all sentences"
+												onClick={() => expandMessage(i)}
 											>
-												<path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z" />
-											</svg>
-										</button>
-									) : null}
-									{sentencesLeft(m, i, playback) > 0 ? (
-										<span className="msg-count" title="Sentences left to play">
-											{sentencesLeft(m, i, playback)} left
-										</span>
-									) : null}
-									{isLoading(i) ? (
-										<DecibelMeter
-											label={
-												engine === "pocket"
-													? "Pocket TTS is generating speech"
-													: "VoiceStudio is generating speech"
-											}
-										/>
-									) : null}
-								</div>
-							) : null}
-						</div>
-					))}
-					{messages.length === 0 && (
-						<div className="empty">
-							<svg
-								className="empty-mark"
-								viewBox="0 0 48 48"
-								fill="none"
-								aria-hidden="true"
-							>
-								<rect x="6" y="20" width="4" height="8" rx="2" fill="currentColor" opacity=".45" />
-								<rect x="14" y="14" width="4" height="20" rx="2" fill="currentColor" opacity=".65" />
-								<rect x="22" y="8" width="4" height="32" rx="2" fill="currentColor" />
-								<rect x="30" y="16" width="4" height="16" rx="2" fill="currentColor" opacity=".65" />
-								<rect x="38" y="21" width="4" height="6" rx="2" fill="currentColor" opacity=".45" />
-							</svg>
-							<p className="hint">
-								{lmUp === false
-									? "LM Studio is offline - readback only."
-									: chatModel
-										? `Replies are spoken with "${voiceName}".`
-										: "No chat model selected - open settings to pick one."}
-							</p>
-							<p className="empty-tip">
-								Messages and generated audio stay on this machine.
-							</p>
-						</div>
-					)}
+												<svg
+													viewBox="0 0 24 24"
+													width="16"
+													height="16"
+													fill="currentColor"
+													aria-hidden="true"
+												>
+													<path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z" />
+												</svg>
+											</button>
+										) : null}
+										{sentencesLeft(m, i, playback) > 0 ? (
+											<span
+												className="msg-count"
+												title="Sentences left to play"
+											>
+												{sentencesLeft(m, i, playback)} left
+											</span>
+										) : null}
+										{isLoading(i) ? (
+											<DecibelMeter
+												label={
+													engine === "pocket"
+														? "Pocket TTS is generating speech"
+														: "VoiceStudio is generating speech"
+												}
+											/>
+										) : null}
+									</div>
+								) : null}
+							</div>
+						))}
+						{messages.length === 0 && (
+							<div className="empty">
+								<svg
+									className="empty-mark"
+									viewBox="0 0 48 48"
+									fill="none"
+									aria-hidden="true"
+								>
+									<rect
+										x="6"
+										y="20"
+										width="4"
+										height="8"
+										rx="2"
+										fill="currentColor"
+										opacity=".45"
+									/>
+									<rect
+										x="14"
+										y="14"
+										width="4"
+										height="20"
+										rx="2"
+										fill="currentColor"
+										opacity=".65"
+									/>
+									<rect
+										x="22"
+										y="8"
+										width="4"
+										height="32"
+										rx="2"
+										fill="currentColor"
+									/>
+									<rect
+										x="30"
+										y="16"
+										width="4"
+										height="16"
+										rx="2"
+										fill="currentColor"
+										opacity=".65"
+									/>
+									<rect
+										x="38"
+										y="21"
+										width="4"
+										height="6"
+										rx="2"
+										fill="currentColor"
+										opacity=".45"
+									/>
+								</svg>
+								<p className="hint">
+									{lmUp === false
+										? "LM Studio is offline - readback only."
+										: chatModel
+											? `Replies are spoken with "${voiceName}".`
+											: "No chat model selected - open settings to pick one."}
+								</p>
+								<p className="empty-tip">
+									Messages and generated audio stay on this machine.
+								</p>
+							</div>
+						)}
 					</div>
 					{!atBottom && (
 						<button
@@ -1222,10 +1614,6 @@ function App() {
 						</button>
 					)}
 				</div>
-
-				{error && !settingsOpen && <p className="error">{error}</p>}
-
-				{clip && <audio ref={audio} src={clip} />}
 
 				<div className="composer">
 					{(recording || transcribing) && (
@@ -1253,79 +1641,7 @@ function App() {
 							)}
 						</p>
 					)}
-					{castCharacters.length > 0 && (
-						<details
-							className="cast"
-							open
-							onKeyDown={(e) => {
-								// Enter on a select would submit the form and send the draft.
-								if (e.key === "Enter") e.preventDefault();
-							}}
-						>
-							<summary>Story cast ({castCharacters.length})</summary>
-							<div className="cast-grid">
-								<label>
-									<span className="cast-name is-narrator">Narrator</span>
-									<select
-										value={narratorVoiceId}
-										onChange={(e) => setNarratorVoice(e.target.value)}
-									>
-										{storyVoices.map((v) => (
-											<option key={v.id} value={v.id}>
-												{v.label}
-											</option>
-										))}
-									</select>
-								</label>
-								{castCharacters.map((name) => (
-									<label
-										key={name}
-										title={
-											findCharacter(characterVoices, name)
-												? undefined
-												: storyCast.sources[nameKey(name)]
-										}
-									>
-										<span
-											className="cast-name"
-											style={
-												{
-													"--reader-h": readerHue(name),
-												} as React.CSSProperties
-											}
-										>
-											{name}
-										</span>
-										<select
-											value={
-												findCharacter(characterVoices, name)
-													? characterVoiceId(name)
-													: NARRATOR_OPTION
-											}
-											onChange={(e) => {
-												if (e.target.value === NARRATOR_OPTION)
-													unassignMoniker(name);
-												else castStoryVoice(name, e.target.value);
-											}}
-										>
-											<option value={NARRATOR_OPTION}>Narrator</option>
-											{storyVoices.map((v) => (
-												<option key={v.id} value={v.id}>
-													{v.label}
-												</option>
-											))}
-										</select>
-									</label>
-								))}
-							</div>
-							<p className="cast-hint">
-								Lines written as Name: ... use that character's voice. Quotes use a
-								said Name tag or the last character mentioned; other text is
-								narration. Characters start on Narrator; pick a voice to cast them,
-								or pick Narrator to keep a name out of the cast.
-							</p>
-						</details>
-					)}
+					{castPanel}
 					<div className="chatbox">
 						<div className="fab-menu">
 							<button
@@ -1439,7 +1755,7 @@ function App() {
 								className={`fab readback${lmUp === false || mode === "readback" ? " active" : ""}`}
 								aria-label={`Read back with ${engine === "pocket" ? "Pocket TTS" : "VoiceStudio"}`}
 								title={`Read back with ${engine === "pocket" ? "Pocket TTS" : "VoiceStudio"} - Enter uses the active mode`}
-								onClick={readback}
+								onClick={() => readback()}
 								disabled={busy || dictating || !draft.trim()}
 							>
 								<svg
@@ -1454,7 +1770,7 @@ function App() {
 									<path d="M14 3.23v2.06a6.5 6.5 0 0 1 0 13.42v2.06a8.5 8.5 0 0 0 0-17.54z" />
 								</svg>
 							</button>
-							{(lmUp === true && vsUp === true) && (
+							{lmUp === true && vsUp === true && (
 								<>
 									<button
 										type="button"
@@ -1487,6 +1803,176 @@ function App() {
 					</div>
 				</div>
 			</form>
+			) : (
+				<section className="story-workspace" aria-label="Story composer">
+					<div className="story-editor">
+						<input
+							className="story-chapter-title"
+							aria-label="Chapter title"
+							placeholder="Chapter title"
+							value={activeChapter.title}
+							onChange={(e) => renameChapter(e.target.value)}
+						/>
+						<div className="story-lines">
+							{storyLines.map((line, i) => {
+								const speaker = lineSpeaker(line);
+								const options =
+									speaker &&
+									!speakerOptions.some((n) => nameKey(n) === nameKey(speaker))
+										? [...speakerOptions, speaker]
+										: speakerOptions;
+								return (
+									<div className="story-line" key={i}>
+										<select
+											className="story-line-speaker"
+											aria-label={`Speaker for line ${i + 1}`}
+											title="Who reads this line"
+											value={speaker ?? NARRATOR_OPTION}
+											onChange={(e) =>
+												assignLineSpeaker(
+													i,
+													e.target.value === NARRATOR_OPTION
+														? null
+														: e.target.value,
+												)
+											}
+										>
+											<option value={NARRATOR_OPTION}>Narrator</option>
+											{options.map((name) => (
+												<option key={name} value={name}>
+													{name}
+												</option>
+											))}
+										</select>
+										<textarea
+											ref={(el) => {
+												lineRefs.current[i] = el;
+											}}
+											className="story-line-text"
+											aria-label={`Story line ${i + 1}`}
+											rows={1}
+											placeholder={
+												i === 0
+													? "Write the first line… Pick a speaker, or use Name: or quoted dialogue."
+													: "Next line…"
+											}
+											value={line}
+											onChange={(e) => {
+												if (story === "" && e.target.value !== "")
+													invoke("warmup").catch(() => {});
+												setStoryLines((old) =>
+													old.map((text, k) => (k === i ? e.target.value : text)),
+												);
+											}}
+											onKeyDown={(e) => {
+												if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+													e.preventDefault();
+													playStory(i);
+												} else if (
+													e.key === "Enter" &&
+													!e.shiftKey &&
+													!e.nativeEvent.isComposing
+												) {
+													e.preventDefault();
+													addLineAt(i);
+												}
+											}}
+										/>
+										<button
+											type="button"
+											className="story-line-play"
+											onClick={() => playStory(i)}
+											disabled={!line.trim() || busy}
+											aria-label={`Play the story from line ${i + 1}`}
+											title="Play the story from this line (Ctrl+Enter)"
+										>
+											<svg
+												viewBox="0 0 24 24"
+												width="16"
+												height="16"
+												fill="currentColor"
+												aria-hidden="true"
+											>
+												<path d="M8 5v14l11-7z" />
+											</svg>
+										</button>
+									</div>
+								);
+							})}
+						</div>
+						<div className="story-actions">
+							<button
+								type="button"
+								className="story-add"
+								onClick={() => addLineAt(storyLines.length - 1)}
+							>
+								+ Add line
+							</button>
+							<span className="story-hint">
+								{storyCast.lines.length
+									? `${storyCast.lines.length} lines · ${castCharacters.length} characters`
+									: "Start writing to build the script."}
+							</span>
+							<button
+								type="button"
+								className="story-perform"
+								onClick={() => playStory(0)}
+								disabled={!story.trim() || busy}
+								title="Read the whole story aloud (Ctrl+Enter plays from a line)"
+							>
+								Read aloud
+							</button>
+						</div>
+					</div>
+					<aside className="story-side">
+						<details className="chapters" open>
+							<summary>Chapters ({chapters.length})</summary>
+							<ul className="chapter-list">
+								{chapters.map((chapter) => {
+									const count = chapter.lines.filter((line) => line.trim()).length;
+									const isActive = chapter.id === activeChapter.id;
+									return (
+										<li key={chapter.id} className={isActive ? "active" : undefined}>
+											<button
+												type="button"
+												className="chapter-open"
+												onClick={() => loadChapter(chapter.id)}
+												aria-current={isActive ? "true" : undefined}
+											>
+												<span className="chapter-title">
+													{chapter.title.trim() || "Untitled"}
+												</span>
+												<span className="chapter-count">
+													{count} {count === 1 ? "line" : "lines"}
+												</span>
+											</button>
+											{chapters.length > 1 && (
+												<button
+													type="button"
+													className="chapter-remove"
+													aria-label={`Delete ${chapter.title.trim() || "Untitled"}`}
+													title="Delete chapter"
+													onClick={() => removeChapter(chapter.id)}
+												>
+													×
+												</button>
+											)}
+										</li>
+									);
+								})}
+							</ul>
+							<button
+								type="button"
+								className="chapter-add"
+								onClick={addChapter}
+							>
+								+ New chapter
+							</button>
+						</details>
+						{castPanel}
+					</aside>
+				</section>
+			)}
 
 			{pendingMoniker && (
 				<div
@@ -1518,7 +2004,9 @@ function App() {
 							character's voice.
 						</p>
 						{pendingSource && (
-							<blockquote className="moniker-source">{pendingSource}</blockquote>
+							<blockquote className="moniker-source">
+								{pendingSource}
+							</blockquote>
 						)}
 						<ul className="merge-list">
 							{characterEntries.map(([key, character]) => (
@@ -1832,7 +2320,9 @@ function App() {
 									onClick={calibrateSilenceLevel}
 									disabled={calibrating || busy || recording}
 								>
-									{calibrating ? "Listening to the room…" : "Calibrate silence"}
+									{calibrating
+										? "Listening to the room…"
+										: "Calibrate silence"}
 								</button>
 								<span className="calibration-info">
 									{calibrating

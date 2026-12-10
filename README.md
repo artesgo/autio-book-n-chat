@@ -104,9 +104,9 @@ instant instead of paying the model-load cost mid-reply.
 
 - The work runs once at launch, only when the active engine is VoiceStudio and
   the chosen voices still exist in the list. Selecting none disables it.
-- A pill in the header reads "Warming voices…" while it runs, then "Voices
-  ready", which fades after 8 seconds. If a request fails the pill says "Voice
-  pre-load failed"; one bad voice does not stop the others.
+- A pill in the header reads "Warming <voice>… N left" while it runs, then
+  "Voices ready", which fades after 8 seconds. If a request fails the pill says
+  "Voice pre-load failed"; one bad voice does not stop the others.
 - Pre-load is best-effort: a failure never blocks chat or readback.
 
 ### Dictation
