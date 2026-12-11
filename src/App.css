@@ -1123,12 +1123,13 @@ button:disabled {
 }
 
 .character-name {
-  flex: 1 1 6rem;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.85rem;
+  flex: none; cursor: pointer; max-width: 10rem;
+  padding: 0.2rem 0.65rem 0.2rem 0.5rem;
+  border: none; border-radius: 999px;
+  background: hsl(var(--reader-h, 215) 70% 92%);
+  color: hsl(var(--reader-h, 215) 55% 29%);
+  font-size: 0.78rem; font-weight: 600; line-height: 1.4;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
 .character-names {
@@ -1139,21 +1140,27 @@ button:disabled {
   align-items: center;
 }
 
+/* Moniker chips mirror the story reader pills: a stable hue per character,
+   dot + name, click to remove. */
 .character-names .character-name {
   flex: none;
   cursor: pointer;
+  max-width: 10rem;
+  padding: 0.2rem 0.65rem 0.2rem 0.5rem;
   border: none;
-  background: none;
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  font-size: 0.85rem;
-  overflow: visible;
-  white-space: normal;
+  border-radius: 999px;
+  background: hsl(var(--reader-h, 215) 70% 92%);
+  color: hsl(var(--reader-h, 215) 55% 29%);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .character-names .character-name:hover {
-  text-decoration: underline;
+  background: hsl(var(--reader-h, 215) 70% 86%);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -1167,6 +1174,15 @@ button:disabled {
     background: hsl(var(--reader-h, 215) 38% 24%);
     color: hsl(var(--reader-h, 215) 65% 82%);
   }
+
+  .character-names .character-name {
+    background: hsl(var(--reader-h, 215) 38% 24%);
+    color: hsl(var(--reader-h, 215) 65% 82%);
+  }
+
+  .character-names .character-name:hover {
+    background: hsl(var(--reader-h, 215) 38% 30%);
+  }
 }
 
 .character-list select {
@@ -1175,27 +1191,6 @@ button:disabled {
   padding: 0.3em 1.8em 0.3em 0.6em;
   font-size: 0.82rem;
   font-weight: 400;
-}
-
-.character-list button {
-  flex: 0 0 auto;
-  width: 1.9rem;
-  height: 1.9rem;
-  padding: 0;
-  display: grid;
-  place-items: center;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  box-shadow: none;
-  color: var(--text-muted);
-  font-size: 1.1rem;
-  line-height: 1;
-}
-
-.character-list button:hover:not(:disabled) {
-  background: var(--danger-soft);
-  color: var(--danger);
 }
 
 .msg-play {

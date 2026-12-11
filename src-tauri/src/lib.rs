@@ -7,7 +7,7 @@ const VOICESTUDIO_URL: &str = "http://127.0.0.1:3900/v1";
 const TRANSCRIBE_URL: &str = "http://127.0.0.1:3900/transcribe";
 // Pocket TTS binds to localhost (IPv6 ::1 on Windows), so don't force 127.0.0.1 here.
 const POCKET_URL: &str = "http://localhost:8000/tts";
-const LMSTUDIO_URL: &str = "http://127.0.0.1:1234/v1";
+const RUSTINGSTRAVA: &str = "http://127.0.0.1:8080/v1";
 
 // The bundled Pocket TTS process, kept so it can be stopped when the app exits.
 struct PocketServer {
@@ -165,7 +165,7 @@ async fn warm_voices(model: String, voices: Vec<String>) -> Result<(), String> {
 #[tauri::command]
 async fn warm_lm(model: String) -> Result<(), String> {
     let _ = reqwest::Client::new()
-        .post(format!("{LMSTUDIO_URL}/chat/completions"))
+        .post(format!("{RUSTINGSTRAVA}/chat/completions"))
         .timeout(Duration::from_secs(180))
         .json(&serde_json::json!({
             "model": model,
@@ -194,7 +194,7 @@ async fn list_voices() -> Result<Vec<Voice>, String> {
 
 #[tauri::command]
 async fn list_lm_models() -> Result<Vec<String>, String> {
-    let body = get_text(&format!("{LMSTUDIO_URL}/models")).await?;
+    let body = get_text(&format!("{RUSTINGSTRAVA}/models")).await?;
     let parsed: ModelsResponse =
         serde_json::from_str(&body).map_err(|e| format!("Bad LM Studio /v1/models: {e}"))?;
     Ok(parsed.data.into_iter().map(|m| m.id).collect())
@@ -224,7 +224,7 @@ async fn chat_completion_stream(
     );
 
     let response = reqwest::Client::new()
-        .post(format!("{LMSTUDIO_URL}/chat/completions"))
+        .post(format!("{RUSTINGSTRAVA}/chat/completions"))
         .timeout(Duration::from_secs(300))
         .json(&serde_json::json!({ "model": model, "messages": messages, "stream": true }))
         .send()

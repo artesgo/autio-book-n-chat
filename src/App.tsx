@@ -35,7 +35,6 @@ import {
 	rms,
 } from "./dictation";
 import {
-	findSentence,
 	holdsPlayback,
 	readOut,
 	sentenceRead,
@@ -46,21 +45,11 @@ import { PlotMap } from "./PlotMap";
 import { applyReword, lineBody, rewordPrompt } from "./reword";
 import { takeSentences } from "./sentences";
 import {
-	base64ToBytes,
-	bytesToBase64,
-	parseSession,
-	SESSION_FORMAT,
-	SESSION_VERSION,
-	type SessionFile,
-} from "./session";
-import {
-	loadProgress,
 	loadReaders,
 	loadSettings,
 	loadSilenceThreshold,
 	loadVolume,
 	saveProgress,
-	saveReaders,
 	saveSettings,
 	saveSilenceThreshold,
 	saveVolume,
@@ -187,14 +176,13 @@ function App() {
 	const [voices, setVoices] = useState<Voice[]>([]);
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
-	const [exporting, setExporting] = useState(false);
 	const [savingStory, setSavingStory] = useState(false);
 	const [loadingStory, setLoadingStory] = useState(false);
 	const [volume, setVolume] = useState(loadVolume);
 	const [ttsBusy, setTtsBusy] = useState(0);
 	const [pendingTts, setPendingTts] = useState<Record<number, number>>({});
 	const [streaming, setStreaming] = useState<number[]>([]);
-	const [showReaders, setShowReaders] = useState(loadReaders);
+	const showReaders = loadReaders();
 
 	const [lmModels, setLmModels] = useState<string[]>([]);
 	const [chatModel, setChatModel] = useState(
@@ -202,7 +190,6 @@ function App() {
 	);
 	// null = not checked yet; false hides chat/dictation, leaving readback only.
 	const [lmUp, setLmUp] = useState<boolean | null>(null);
-	const [vsUp, setVsUp] = useState<boolean | null>(null);
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
 	const [draft, setDraft] = useState("");
 	// The composer is a separate workspace from the chat; each keeps its own text.
@@ -361,10 +348,9 @@ function App() {
 		invoke<string[]>("list_tts_models")
 			.then((list) => {
 				setModels(list);
-				setVsUp(true);
 				if (!list.includes(model)) setModel(list[0] ?? model);
 			})
-			.catch(() => setVsUp(false)); // keep the free-text model input if VoiceStudio is down
+			.catch(); // keep the free-text model input if VoiceStudio is down
 		invoke<Voice[]>("list_voices")
 			.then((list) => {
 				setVoices(list);
@@ -374,6 +360,11 @@ function App() {
 			.catch(() => {});
 		checkLm();
 	}, []);
+
+	// Chat needs LM Studio; when it is offline, open the composer instead.
+	useEffect(() => {
+		if (lmUp === false) setView("composer");
+	}, [lmUp]);
 
 	useEffect(() => {
 		saveSettings({
@@ -845,11 +836,15 @@ function App() {
 		setPaused(false);
 		modalClip.current?.pause();
 		// Plain text keeps the old behavior: the whole draft with the current voice.
+		// Each editor line is read as its own sentences, carrying its line index
+		// so the composer can mark the line being read.
 		if (parsed.characters.length === 0) {
-			const [sentences] = takeSentences(
-				`${lines.slice(fromLine).join("\n")}\n`, // flushes the last sentence
-			);
-			sentences.forEach((s) => enqueueSpeech(at, s));
+			lines.slice(fromLine).forEach((line, j) => {
+				const [sentences] = takeSentences(`${line}\n`); // flushes the last sentence
+				sentences.forEach((s) =>
+					enqueueSpeech(at, s, undefined, undefined, fromLine + j),
+				);
+			});
 			return;
 		}
 		// Cast story lines; unlabelled lines and `Narrator:` use the narrator voice.
@@ -1028,50 +1023,6 @@ function App() {
 		if (id === activeChapter.id) setActiveChapterId(next[0].id);
 	}
 
-	// Export the transcript and every generated clip so the same audio can be
-	// played again later without calling TTS.
-	async function exportSession() {
-		if (!hasChatMessages || exporting) return;
-		setExporting(true);
-		setError("");
-		try {
-			const file: SessionFile = {
-				format: SESSION_FORMAT,
-				version: SESSION_VERSION,
-				exportedAt: new Date().toISOString(),
-				messages: await Promise.all(
-					messages.map(async (m) => ({
-						role: m.role,
-						content: m.content,
-						readback: m.readback,
-						...(m.composer ? { composer: true } : {}),
-						sentences: m.sentences
-							? await Promise.all(
-									m.sentences.map(async (s) => {
-										const reader = s.reader ? { reader: s.reader } : {};
-										if (!s.url) return { text: s.text, audio: null, ...reader };
-										const blob = await (await fetch(s.url)).blob();
-										return {
-											text: s.text,
-											audio: bytesToBase64(
-												new Uint8Array(await blob.arrayBuffer()),
-											),
-											...reader,
-										};
-									}),
-								)
-							: undefined,
-					})),
-				),
-			};
-			await invoke("save_session", { contents: JSON.stringify(file) });
-		} catch (err) {
-			setError(String(err));
-		} finally {
-			setExporting(false);
-		}
-	}
-
 	// Save every chapter, plus which one is open, to a project file.
 	async function saveStory() {
 		if (!hasStory || savingStory) return;
@@ -1133,58 +1084,6 @@ function App() {
 			setError(String(err));
 		} finally {
 			setLoadingStory(false);
-		}
-	}
-
-	async function importSession() {
-		if (busy || ttsBusy > 0) {
-			setError("Wait for the current reply to finish before importing.");
-			return;
-		}
-		const created: string[] = [];
-		try {
-			const text = await invoke<string | null>("load_session");
-			if (text === null) return; // cancelled
-			const parsed = parseSession(text);
-			if (hasChatMessages && !window.confirm("Replace the current session?"))
-				return;
-			const resume = findSentence(parsed.messages, loadProgress());
-			const next: ChatMessage[] = parsed.messages.map((m, msg) => ({
-				role: m.role,
-				content: m.content,
-				readback: m.readback,
-				composer: m.composer,
-				sentences: m.sentences?.map((s) => {
-					const reader = s.reader ? { reader: s.reader } : {};
-					if (!s.audio) return { text: s.text, url: "", ...reader };
-					const url = URL.createObjectURL(
-						new Blob([base64ToBytes(s.audio)], { type: "audio/wav" }),
-					);
-					created.push(url);
-					return { text: s.text, url, ...reader };
-				}),
-				// A resumed message starts with only its played part visible, like a
-				// fresh reply; the rest appears as it is spoken.
-				revealed:
-					resume && resume.msg === msg
-						? resume.index + 1
-						: (m.sentences?.length ?? 0),
-			}));
-			for (const m of messages)
-				m.sentences?.forEach((s) => s.url && URL.revokeObjectURL(s.url));
-			audio.current?.pause();
-			modalClip.current?.pause();
-			setDraft("");
-			setAtBottom(true);
-			setError("");
-			messagesRef.current = next;
-			setMessages(next);
-			// Jump to the sentence that was playing when this session was left.
-			setPlayback(resume);
-			setPaused(resume !== null);
-		} catch (err) {
-			for (const url of created) URL.revokeObjectURL(url);
-			setError(String(err));
 		}
 	}
 
@@ -1635,65 +1534,28 @@ function App() {
 								: "Voice pre-load failed"}
 					</span>
 				)}
-				<div className="session-actions">
-					{view === "chat" ? (
-						<>
-							<label
-								className="reader-toggle"
-								title="Show which character reads each line"
-							>
-								<input
-									type="checkbox"
-									checked={showReaders}
-									onChange={(e) => {
-										setShowReaders(e.target.checked);
-										saveReaders(e.target.checked);
-									}}
-								/>
-								Readers
-							</label>
-							<button
-								type="button"
-								className="session-action"
-								onClick={exportSession}
-								disabled={!hasChatMessages || exporting}
-								title="Export the transcript and generated audio"
-							>
-								{exporting ? "Exporting…" : "Export"}
-							</button>
-							<button
-								type="button"
-								className="session-action"
-								onClick={importSession}
-								disabled={busy || ttsBusy > 0 || exporting}
-								title="Import a previously exported session"
-							>
-								Import
-							</button>
-						</>
-					) : (
-						<>
-							<button
-								type="button"
-								className="session-action"
-								onClick={loadStory}
-								disabled={loadingStory || savingStory}
-								title="Load a chapter project from a file"
-							>
-								{loadingStory ? "Loading…" : "Load project"}
-							</button>
-							<button
-								type="button"
-								className="session-action"
-								onClick={saveStory}
-								disabled={!hasStory || savingStory || loadingStory}
-								title="Save all chapters to a project file"
-							>
-								{savingStory ? "Saving…" : "Save project"}
-							</button>
-						</>
-					)}
-				</div>
+				{view !== "chat" && (
+					<div className="session-actions">
+						<button
+							type="button"
+							className="session-action"
+							onClick={loadStory}
+							disabled={loadingStory || savingStory}
+							title="Load a chapter project from a file"
+						>
+							{loadingStory ? "Loading…" : "Load project"}
+						</button>
+						<button
+							type="button"
+							className="session-action"
+							onClick={saveStory}
+							disabled={!hasStory || savingStory || loadingStory}
+							title="Save all chapters to a project file"
+						>
+							{savingStory ? "Saving…" : "Save project"}
+						</button>
+					</div>
+				)}
 			</header>
 
 			<nav className="tabs" role="tablist" aria-label="View">
@@ -2061,7 +1923,7 @@ function App() {
 										</button>
 									</>
 								)}
-								{lmUp === true && vsUp === true && (
+								{lmUp === true && (
 									<>
 										<button
 											type="button"
@@ -2314,9 +2176,11 @@ function App() {
 								+ Add line
 							</button>
 							<span className="story-hint">
-								{storyCast.lines.length
-									? `${storyCast.lines.length} lines · ${characterEntries.length} characters`
-									: "Start writing to build the script."}
+								{composerReading && readingLine !== null
+									? `${readingLine + 1}/${storyLines.length} lines · ${characterEntries.length} characters`
+									: storyCast.lines.length
+									  ? `${storyCast.lines.length} lines · ${characterEntries.length} characters`
+									  : "Start writing to build the script."}
 							</span>
 							<div className="story-perform-row">
 								{composerReading && playback && (
@@ -2617,15 +2481,9 @@ function App() {
 														"--reader-h": readerHue(character.names[0]),
 														} as React.CSSProperties}
 													onClick={() =>
-														setCharacterVoices((old) => ({
-															...old,
-															[key]: {
-																...old[key],
-																names: old[key].names.filter(
-																	(n) => n !== moniker,
-																),
-															},
-														}))
+														setCharacterVoices((old) =>
+															removeMoniker(old, moniker),
+														)
 													}
 												>
 													{moniker}
