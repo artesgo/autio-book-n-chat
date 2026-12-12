@@ -118,6 +118,17 @@ body,
   background: var(--bg);
 }
 
+[hidden] {
+  display: none !important;
+}
+
+.composer-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
 /* Chrome */
 .topbar {
   display: flex;
@@ -1307,10 +1318,30 @@ button:disabled {
 .story-workspace {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(15rem, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 1rem;
   flex: 1;
   min-height: 0;
   padding: 1rem;
+}
+
+.story-toolbar {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.composer-settings .session-actions {
+  margin-bottom: 0.85rem;
+}
+
+.composer-settings h3 {
+  margin: 1.1rem 0 0.5rem;
+  font-size: 0.95rem;
+}
+
+.composer-settings .stack {
+  width: 100%;
 }
 
 .story-editor {

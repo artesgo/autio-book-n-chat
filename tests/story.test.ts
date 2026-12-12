@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { parseStory } from "../src/story";
+import { castCharacters, parseStory } from "../src/story";
 
 describe("Story character lines", () => {
   test("Character-labelled lines are split from narration", () => {
@@ -324,5 +324,20 @@ describe("Story role tags", () => {
     expect(
       story.lines.find((line) => line.text.startsWith('"'))?.speaker,
     ).toBe("Alice");
+  });
+});
+
+describe("Story cast rows", () => {
+  test("Aliases of one saved character collapse to a single row", () => {
+    const story = parseStory("Smith: One.\nEngineer: Two.\nMara: Three.");
+    const book = {
+      tomas: { names: ["Tomas", "Smith", "Engineer"], voice: "lola" },
+    };
+    expect(castCharacters(story, book)).toEqual(["Smith", "Mara"]);
+  });
+
+  test("Names with no saved character stay as written, one per name", () => {
+    const story = parseStory("Alice: One.\nALICE: Two.");
+    expect(castCharacters(story, {})).toEqual(["Alice"]);
   });
 });

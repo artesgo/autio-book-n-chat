@@ -1,4 +1,4 @@
-import { nameKey } from "./characters";
+import { findCharacter, nameKey, storyName, type CharacterBook } from "./characters";
 
 export type StoryLine = { speaker: string | null; text: string };
 
@@ -363,4 +363,17 @@ export function parseStory(text: string, monikers: string[] = []): Story {
   }
 
   return { lines, characters, sources, lineSources };
+}
+
+// One cast row per story character, deduplicated by the character it resolves to.
+export function castCharacters(story: Story, book: CharacterBook): string[] {
+  const seen = new Set<string>();
+  return story.characters
+    .filter((name) => {
+      const key = findCharacter(book, name)?.key ?? nameKey(name);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .map((name) => storyName(book, name));
 }
