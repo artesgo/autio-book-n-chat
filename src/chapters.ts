@@ -1,11 +1,7 @@
 import type { ProjectCharacter } from "./characters";
 
-// A chapter is one composed story: a title and its lines, edited one at a time.
-// A struck line stays in the text but is skipped when its voice is performed.
 export type ChapterLine = { text: string; struck?: boolean };
 
-// A plot beat is a sticky note on the story map. It belongs to one chapter
-// (its lane) and only carries planning text — playback never reads it.
 export type PlotNode = { id: string; text: string; y: number; done?: boolean };
 export type PlotEdge = { id: string; from: string; to: string };
 
@@ -19,7 +15,6 @@ export type Chapter = {
 export type ParsedProject = {
   chapters: { title: string; lines: ChapterLine[]; plot: PlotNode[] }[];
   edges: PlotEdge[];
-  /** Personas travel with the story; voices stay on this machine. */
   characters: ProjectCharacter[];
   active: number;
 };
@@ -31,7 +26,6 @@ function nextKey(prefix: string): string {
   return `${prefix}-${Date.now()}-${nextId}`;
 }
 
-// Ids only need to be unique within the session; loaded projects get fresh ones.
 export function newChapter(
   title: string,
   lines: ChapterLine[] = [{ text: "" }],
@@ -51,8 +45,6 @@ export function chapterLines(text: string): ChapterLine[] {
     .map((line) => ({ text: line }));
 }
 
-// Write every chapter, its plot beats, the strings between them and which
-// chapter is open, so a load can restore all of it.
 export function serializeProject(
   chapters: Chapter[],
   activeId: string,
@@ -96,8 +88,6 @@ function parsePlot(item: unknown): PlotNode | null {
   };
 }
 
-// Anything that is not a chapter project returns null, so callers can fall back
-// to treating a plain-text file as a single chapter.
 export function parseProject(text: string): ParsedProject | null {
   let data: unknown;
   try {
@@ -125,7 +115,6 @@ export function parseProject(text: string): ParsedProject | null {
           ? chapter.title
           : "Untitled",
       lines: chapter.lines.map((line) => {
-        // Older projects stored lines as plain strings.
         if (typeof line === "string") return { text: line };
         if (!line || typeof line !== "object") return { text: "" };
         const { text, struck } = line as { text?: unknown; struck?: unknown };
@@ -141,7 +130,6 @@ export function parseProject(text: string): ParsedProject | null {
   }
   if (!parsed.length) return null;
 
-  // Drop strings whose ends are gone, so a hand-edited file cannot draw ghosts.
   const known = new Set(parsed.flatMap((c) => c.plot.map((n) => n.id)));
   const links: PlotEdge[] = [];
   if (Array.isArray(edges)) {

@@ -133,7 +133,6 @@ describe("Character personas", () => {
 			{ name: "Tomas" },
 			{ name: "Mara", personality: "Wry", description: "A thief." },
 		]);
-		// A fresh machine has no voices; the persona still lands on the right name.
 		const merged = applyPersonas({}, stored);
 		expect(merged.mara).toEqual({
 			names: ["Mara"],
@@ -141,7 +140,6 @@ describe("Character personas", () => {
 			personality: "Wry",
 			description: "A thief.",
 		});
-		// An existing voice survives the merge.
 		expect(applyPersonas(book, stored).mara.voice).toBe("ryan");
 	});
 });
@@ -168,10 +166,8 @@ describe("Story character labels", () => {
 		const merged = {
 			engineer: { names: ["Richmond", "Engineer"], voice: "ryan" },
 		};
-		// The story says "Engineer"; the cast must not fall back to Richmond.
 		expect(storyName(merged, "Engineer")).toBe("Engineer");
 		expect(storyName(merged, "the engineer")).toBe("Engineer");
-		// A mention of Richmond itself still shows Richmond.
 		expect(storyName(merged, "Richmond")).toBe("Richmond");
 		expect(storyName({}, "Richmond")).toBe("Richmond");
 	});

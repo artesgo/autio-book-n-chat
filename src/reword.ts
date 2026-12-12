@@ -2,7 +2,6 @@ import { nameKey } from "./characters";
 
 export type Persona = { personality?: string; description?: string };
 
-// The `Name:` prefix the story parser understands, mirrored from src/story.ts.
 const LINE_NAME = /^([\p{L}][\p{L}\p{N} .'’-]{0,38}):\s+/u;
 const QUOTE_PAIRS: [string, string][] = [
 	['"', '"'],
@@ -11,12 +10,10 @@ const QUOTE_PAIRS: [string, string][] = [
 const RULES =
 	"Keep the meaning, keep it about the same length, and reply with only the rewritten line: keep the quotes, no labels, commentary or markdown.";
 
-// The line without its speaker prefix: what the model is asked to reword.
 export function lineBody(line: string): string {
 	return line.replace(LINE_NAME, "").trim();
 }
 
-// One reword call: a system instruction plus the bare line.
 export function rewordPrompt(body: string, speaker: string | null, persona: Persona) {
 	if (!speaker) {
 		return {
@@ -35,9 +32,6 @@ export function rewordPrompt(body: string, speaker: string | null, persona: Pers
 	return { system: lines.join("\n"), user: body };
 }
 
-// Put a model reply back into the line: keep the `Name:` prefix and the
-// original quote style, take only the first non-empty line, and strip a label
-// the model echoed anyway. Returns null when there is nothing usable.
 export function applyReword(
 	line: string,
 	reply: string,

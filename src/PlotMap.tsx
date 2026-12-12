@@ -6,9 +6,8 @@ const LANE_GAP = 16;
 const CARD_INSET = 10;
 const CARD_W = LANE_W - CARD_INSET * 2;
 const HEADER_H = 52;
-const CARD_H = 64; // fallback until a card has been measured
+const CARD_H = 64;
 
-// x of a lane's left edge inside the canvas.
 const laneLeft = (index: number) => index * (LANE_W + LANE_GAP);
 
 type Props = {
@@ -18,8 +17,6 @@ type Props = {
   onClose: () => void;
 };
 
-// The story map: one lane per chapter, draggable sticky notes, strings between
-// them. Positions are planning data only; playback never reads this.
 export function PlotMap({ chapters, edges, onChange, onClose }: Props) {
   const lanesRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
@@ -34,7 +31,6 @@ export function PlotMap({ chapters, edges, onChange, onClose }: Props) {
     moved: boolean;
   } | null>(null);
 
-  // Cards grow with their note, so strings anchor to measured heights.
   useLayoutEffect(() => {
     const next: Record<string, number> = {};
     for (const [id, el] of cardRefs.current) {
@@ -71,7 +67,6 @@ export function PlotMap({ chapters, edges, onChange, onClose }: Props) {
   const totalWidth =
     chapters.length * LANE_W + (chapters.length - 1) * LANE_GAP + 80;
 
-  // Pointer position in canvas coordinates, including scroll.
   function at(clientX: number, clientY: number) {
     const el = lanesRef.current!;
     const rect = el.getBoundingClientRect();
@@ -93,7 +88,6 @@ export function PlotMap({ chapters, edges, onChange, onClose }: Props) {
     );
   }
 
-  // Move a beat, changing lanes when the pointer crosses into another chapter.
   function moveNode(id: string, lane: number, y: number) {
     const from = laneOf.get(id);
     const node = nodeOf.get(id);
@@ -132,7 +126,6 @@ export function PlotMap({ chapters, edges, onChange, onClose }: Props) {
     setEditing(node.id);
   }
 
-  // Double-clicking empty lane space drops a beat where the pointer is.
   function addBeatAt(
     e: React.MouseEvent<HTMLDivElement>,
     chapter: Chapter,
@@ -170,7 +163,6 @@ export function PlotMap({ chapters, edges, onChange, onClose }: Props) {
   }
 
   function onCardDown(e: React.PointerEvent<HTMLDivElement>, node: PlotNode) {
-    // Buttons and the note text handle their own pointer events.
     if ((e.target as HTMLElement).closest("button, input, textarea")) return;
     if (connectFrom) {
       link(connectFrom, node.id);
@@ -178,11 +170,9 @@ export function PlotMap({ chapters, edges, onChange, onClose }: Props) {
       return;
     }
     const point = at(e.clientX, e.clientY);
-    // Capture on the lanes box so a fast drag does not lose the pointer.
     try {
       lanesRef.current?.setPointerCapture(e.pointerId);
     } catch {
-      // A stale pointer id: the drag still works while the pointer stays inside.
     }
     drag.current = {
       id: node.id,
@@ -230,7 +220,6 @@ export function PlotMap({ chapters, edges, onChange, onClose }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [connectFrom, editing, onClose]);
 
-  // Strings follow the cards, so a moved beat drags its strings along.
   const strings = edges.map((edge) => {
     const from = nodeOf.get(edge.from);
     const to = nodeOf.get(edge.to);
@@ -246,11 +235,9 @@ export function PlotMap({ chapters, edges, onChange, onClose }: Props) {
       y: HEADER_H + to.y + heightOf(to) / 2,
     };
     const sameLane = fromLane === toLane;
-    // Leave and enter through the facing card edges so the arrow stays visible.
     const side = Math.sign(b.x - a.x);
     const start = sameLane ? a : { x: a.x + side * (CARD_W / 2), y: a.y };
     const end = sameLane ? b : { x: b.x - side * (CARD_W / 2), y: b.y };
-    // Same-lane strings bow out to the right of the cards, or they hide behind them.
     const bow = sameLane
       ? Math.max(start.x, end.x) + CARD_W / 2 + 64
       : (start.x + end.x) / 2;
@@ -429,7 +416,6 @@ export function PlotMap({ chapters, edges, onChange, onClose }: Props) {
                               onBlur={() => setEditing(null)}
                               onKeyDown={(e) => {
                                 if (e.key === "Escape") {
-                                  // End editing only; keep the map open.
                                   e.stopPropagation();
                                   e.currentTarget.blur();
                                 }

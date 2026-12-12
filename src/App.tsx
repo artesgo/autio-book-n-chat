@@ -35,11 +35,9 @@ import {
 	saveVolume,
 } from "./settings";
 
-// A pause this long after speech ends the utterance and sends it to transcribe.
 const SILENCE_MS = 1200;
 const MAX_RECORDING_MS = 60_000;
 
-// Built-in Pocket TTS voices, the only ones the bundled weights ship with.
 const POCKET_VOICES: [id: string, language: string][] = [
 	["alba", "en"],
 	["giovanni", "it"],
@@ -77,11 +75,9 @@ type ChatMessage = {
 	sentences?: Sentence[];
 	revealed?: number;
 	readback?: boolean;
-	// Readback started in the composer; it plays but stays out of the chat log.
 	composer?: boolean;
 };
 
-// Animated VU bars shown while a TTS request is in flight.
 function DecibelMeter({
 	label = "VoiceStudio is generating speech",
 }: {
@@ -132,16 +128,12 @@ function App() {
 	const [chatModel, setChatModel] = useState(
 		() => loadSettings().chatModel ?? "",
 	);
-	// null = not checked yet; false hides chat/dictation, leaving readback only.
 	const [lmUp, setLmUp] = useState<boolean | null>(null);
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
 	const [draft, setDraft] = useState("");
-	// The composer is a separate workspace from the chat; each keeps its own text.
 	const [view, setView] = useState<"chat" | "composer">("chat");
 	const [playback, setPlayback] = useState<Playback | null>(null);
-	// Editor line currently being read aloud, so the composer can mark it.
 	const [readingLine, setReadingLine] = useState<number | null>(null);
-	// Editor lines revealed during a composer readback; null hides nothing.
 	const [readRevealed, setReadRevealed] = useState<number | null>(null);
 	const [paused, setPaused] = useState(false);
 	const [atBottom, setAtBottom] = useState(true);
@@ -167,11 +159,9 @@ function App() {
 	const sessionId = useRef(0);
 	const ttsQueue = useRef<Promise<void>>(Promise.resolve());
 	const messagesRef = useRef(messages);
-	// Composer readbacks share the message list but never appear in the chat.
 	const hasChatMessages = messages.some((m) => !m.composer);
 
 	useEffect(() => {
-		// Check LM Studio once at launch; a later chat failure marks it offline.
 		const checkLm = () =>
 			invoke<string[]>("list_lm_models")
 				.then((list) => {
@@ -182,17 +172,17 @@ function App() {
 					);
 					if (!warmed.current && list[0]) {
 						warmed.current = true;
-						invoke("warm_lm", { model: list[0] }).catch(() => {}); // preload LM Studio
+						invoke("warm_lm", { model: list[0] }).catch(() => {});
 					}
 				})
-				.catch(() => setLmUp(false)); // keep the free-text model input if LM Studio is down
+				.catch(() => setLmUp(false));
 
 		invoke<string[]>("list_tts_models")
 			.then((list) => {
 				setModels(list);
 				if (!list.includes(model)) setModel(list[0] ?? model);
 			})
-			.catch(); // keep the free-text model input if VoiceStudio is down
+			.catch();
 		invoke<Voice[]>("list_voices")
 			.then((list) => {
 				setVoices(list);
@@ -203,13 +193,11 @@ function App() {
 		checkLm();
 	}, []);
 
-	// Chat needs LM Studio; when it is offline, open the composer instead.
 	useEffect(() => {
 		if (lmUp === false) setView("composer");
 	}, [lmUp]);
 
 	useEffect(() => {
-		// Merge so the composer's cast settings survive a speech change.
 		saveSettings({
 			...loadSettings(),
 			engine,
@@ -221,9 +209,6 @@ function App() {
 		});
 	}, [engine, model, voice, pocketVoice, chatModel, preloadVoices]);
 
-	// Warm the chosen VoiceStudio voices. Each voice is loaded by a tiny
-	// synthesis request; the audio is discarded. One voice per call so the
-	// status can name the voice being warmed.
 	const warmVoices = useCallback(async () => {
 		if (engine !== "voicestudio" || !model) return;
 		const wanted = preloadVoices.filter((id) =>
@@ -244,7 +229,6 @@ function App() {
 		setPreloadStatus(failed ? "error" : "done");
 	}, [engine, model, preloadVoices, voices]);
 
-	// Warm the chosen VoiceStudio voices once, as soon as their list arrives.
 	useEffect(() => {
 		if (preloaded.current) return;
 		const wanted = preloadVoices.filter((id) =>
@@ -255,7 +239,6 @@ function App() {
 		warmVoices();
 	}, [voices, engine, model, preloadVoices, warmVoices]);
 
-	// Let the "voices ready" note fade; a failure stays long enough to notice.
 	useEffect(() => {
 		if (preloadStatus !== "done" && preloadStatus !== "error") return;
 		const timer = setTimeout(() => {
@@ -265,12 +248,10 @@ function App() {
 		return () => clearTimeout(timer);
 	}, [preloadStatus]);
 
-	// Dictation transcribes after a delay, so it must send against the latest thread.
 	useEffect(() => {
 		messagesRef.current = messages;
 	}, [messages]);
 
-	// Release the mic and level timer if the window closes mid-capture.
 	useEffect(
 		() => () => {
 			dictatingRef.current = false;
@@ -281,7 +262,6 @@ function App() {
 		[],
 	);
 
-	// Follow new output only while the reader is already at the bottom.
 	useLayoutEffect(() => {
 		const el = log.current;
 		if (el && atBottom) el.scrollTop = el.scrollHeight;
@@ -313,7 +293,6 @@ function App() {
 		if (audio.current) audio.current.volume = volume;
 	}, [volume]);
 
-	// The clip URL changing is what starts playback, including each next sentence.
 	const clip = playback
 		? messages[playback.msg]?.sentences?.[playback.index]?.url
 		: undefined;
@@ -322,10 +301,7 @@ function App() {
 		if (audio.current) audio.current.volume = volume;
 	}, [clip, volume]);
 
-	// Playback drives the reveal: each sentence's text appears when its audio
-	// actually starts, not when VoiceStudio returns it.
 	useEffect(() => {
-		// No playback: drop the reading mark.
 		if (!playback) {
 			setReadingLine(null);
 			setReadRevealed(null);
@@ -335,12 +311,8 @@ function App() {
 		if (!el || !clip || paused) return;
 		const { msg, index } = playback;
 		const sentence = messages[msg]?.sentences?.[index];
-		// Remember the sentence that started, so a later import can resume here.
 		if (sentence) saveProgress({ text: sentence.text, msg, index });
-		// Mark the editor line this sentence came from so the composer shows
-		// what is being read; sentences without a line clear the mark.
 		setReadingLine(sentence?.line ?? null);
-		// Only the composer readback reveals editor lines; other playback clears it.
 		if (!messages[msg]?.composer) setReadRevealed(null);
 		const show = () => {
 			setMessages((old) =>
@@ -350,7 +322,6 @@ function App() {
 						: m,
 				),
 			);
-			// Composer readbacks reveal the editor line as its audio starts.
 			if (sentence?.line !== undefined) setReadRevealed(sentence.line);
 		};
 		const next = () =>
@@ -358,7 +329,6 @@ function App() {
 		el.addEventListener("playing", show);
 		el.addEventListener("timeupdate", show);
 		el.addEventListener("ended", next);
-		// Blocked or unplayable: treat it like a pause so play can retry the clip.
 		el.play().catch((err) => {
 			if (err?.name !== "AbortError") setPaused(true);
 		});
@@ -369,8 +339,6 @@ function App() {
 		};
 	}, [clip, playback?.msg, playback?.index, paused]);
 
-	// A clip with no audio (its synthesis failed, or an import had none) is
-	// skipped instead of stalling the replay.
 	const clipMissing =
 		!!playback &&
 		messages[playback.msg]?.sentences?.[playback.index] !== undefined &&
@@ -380,8 +348,6 @@ function App() {
 		setPlayback((p) => (p ? { ...p, index: p.index + 1 } : p));
 	}, [clipMissing, playback?.index]);
 
-	// Show only up to the sentence being played; anything queued behind it stays
-	// hidden, the same way a fresh reply reveals as it speaks.
 	function revealUpTo(msg: number, index: number) {
 		setMessages((old) =>
 			old.map((m, i) =>
@@ -395,7 +361,6 @@ function App() {
 		);
 	}
 
-	// Reveal every sentence so the user can scan the reply and pick one to play.
 	function expandMessage(msg: number) {
 		setMessages((old) =>
 			old.map((m, i) =>
@@ -406,29 +371,25 @@ function App() {
 
 	function toggleMessage(msg: number) {
 		const el = audio.current;
-		modalClip.current?.pause(); // one voice at a time
+		modalClip.current?.pause();
 		if (playback?.msg === msg && clip && el) {
 			if (!el.paused) {
-				setPaused(true); // keep `revealed` where it stopped
+				setPaused(true);
 				el.pause();
 				return;
 			}
-			// Resume the paused sentence; hide whatever is still queued after it.
 			setPaused(false);
 			revealUpTo(msg, playback.index);
 			el.play().catch(() => {});
 			return;
 		}
-		// A finished or different message replays from the top with its text
-		// hidden again, reusing the clips already generated.
 		setMessages((old) =>
 			old.map((m, i) => (i === msg ? { ...m, revealed: 0 } : m)),
 		);
-		setPlayback({ msg, index: 0 }); // replay this message from the top
+		setPlayback({ msg, index: 0 });
 		setPaused(false);
 	}
 
-	// Resume from a sentence the user picked. Earlier text stays visible.
 	function playFrom(msg: number, index: number) {
 		const el = audio.current;
 		modalClip.current?.pause();
@@ -462,12 +423,9 @@ function App() {
 
 	async function synthesizeClip(input: string, voiceOverride?: string) {
 		const wav = await synthesize(input, voiceOverride);
-		// shortcut: clips are kept for the whole session in memory; add an eviction cap if long sessions exhaust memory
 		return URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
 	}
 
-	// One TTS request at a time, in sentence order. Each sentence is stored with
-	// its audio; the bubble reveals its text when that audio starts playing.
 	function enqueueSpeech(
 		msg: number,
 		sentence: string,
@@ -515,7 +473,7 @@ function App() {
 			const wav = await synthesize(text);
 			const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
 			modalClip.current?.pause();
-			audio.current?.pause(); // one voice at a time
+			audio.current?.pause();
 			const player = new Audio(url);
 			modalClip.current = player;
 			player.volume = volume;
@@ -534,7 +492,6 @@ function App() {
 		sendText(draft);
 	}
 
-	// speak = false streams the raw reply into the bubble without reading it aloud.
 	async function sendText(input: string, speak = true) {
 		const content = input.trim();
 		if (!content || !chatModel) return;
@@ -543,12 +500,11 @@ function App() {
 			...messagesRef.current,
 			{ role: "user", content },
 		];
-		const at = thread.length; // index of the assistant message in the new list
+		const at = thread.length;
 		const nextMessages: ChatMessage[] = [
 			...thread,
 			{ role: "assistant", content: "" },
 		];
-		// Keep the ref current so a second send in the same tick does not drop this reply.
 		messagesRef.current = nextMessages;
 		setMessages(nextMessages);
 		setDraft("");
@@ -556,8 +512,6 @@ function App() {
 		setStreaming((old) => [...old, at]);
 		setError("");
 		if (speak) {
-			// If an earlier reply is still streaming or waiting on TTS, let it keep
-			// the floor instead of jumping to the newest message.
 			const playbackActive = holdsPlayback(
 				playback,
 				playback ? (messages[playback.msg]?.sentences?.length ?? 0) : 0,
@@ -565,12 +519,11 @@ function App() {
 				playback ? (pendingTts[playback.msg] ?? 0) : 0,
 			);
 			if (!playbackActive) {
-				setPlayback({ msg: at, index: 0 }); // speak this reply as it streams
+				setPlayback({ msg: at, index: 0 });
 				setPaused(false);
 				modalClip.current?.pause();
 			}
 		}
-		// Readbacks are local speech, not part of the conversation sent to LM Studio.
 		const history = thread.filter((m) => !m.readback);
 
 		let full = "";
@@ -582,7 +535,6 @@ function App() {
 				full += delta;
 				if (speak) {
 					pending += delta;
-					// The bubble is filled by enqueueSpeech, one ready sentence at a time.
 					const [ready, rest] = takeSentences(pending);
 					pending = rest;
 					ready.forEach((s) => enqueueSpeech(at, s));
@@ -607,7 +559,6 @@ function App() {
 				onEvent: channel,
 			});
 		} catch (err) {
-			// An HTTP error means LM Studio answered; anything else means it went away.
 			if (!String(err).startsWith("LM Studio error ")) setLmUp(false);
 			if (!full) {
 				setMessages((old) => old.slice(0, at));
@@ -620,7 +571,6 @@ function App() {
 		}
 	}
 
-	// Play a composer readback from already-cast speech segments.
 	function readAloud(segments: SpeechSegment[], fromLine: number) {
 		if (segments.length === 0 || busy) return;
 		setMode("readback");
@@ -631,7 +581,6 @@ function App() {
 		]);
 		setError("");
 		setPlayback({ msg: at, index: 0 });
-		// Composer readbacks hide lines until they are read.
 		setReadRevealed(fromLine - 1);
 		setPaused(false);
 		modalClip.current?.pause();
@@ -640,8 +589,6 @@ function App() {
 		);
 	}
 
-	// Dictation stays on across utterances: each pause transcribes and sends,
-	// then the same mic listens again until the user turns the mode off.
 	async function toggleDictation() {
 		if (dictatingRef.current) {
 			stopDictation();
@@ -728,7 +675,6 @@ function App() {
 			analyser.getFloatTimeDomainData(samples);
 			const now = performance.now();
 			const level = rms(samples);
-			// Written straight to the DOM: 20 updates a second must not re-render the log.
 			if (micFill.current) {
 				micFill.current.style.transform = `scaleX(${meterFill(level, silenceThreshold)})`;
 			}
@@ -769,7 +715,6 @@ function App() {
 		audioContext.current = null;
 	}
 
-	// Measures the room while the user stays quiet, then stores the threshold.
 	async function calibrateSilenceLevel() {
 		setError("");
 		setCalibrationMsg("");
@@ -824,15 +769,12 @@ function App() {
 	const isSpeaking = (i: number) => playback?.msg === i && !!clip && !paused;
 	const isLoading = (i: number) =>
 		streaming.includes(i) || (pendingTts[i] ?? 0) > 0;
-	// A composer readback is still reading while sentences remain or TTS is
-	// still arriving; the composer offers Pause/Resume for it.
 	const composerReading =
 		playback !== null &&
 		messages[playback.msg]?.composer === true &&
 		(playback.index < (messages[playback.msg]?.sentences?.length ?? 0) ||
 			(pendingTts[playback.msg] ?? 0) > 0);
 
-	// Voice ids and labels the composer offers for the narrator and cast.
 	const voiceOptions =
 		engine === "pocket"
 			? POCKET_VOICES.map(([id, language]) => ({

@@ -1,10 +1,8 @@
 import { DEFAULT_SILENCE_THRESHOLD } from "./dictation";
 
-/** One character and the names that refer to it. `names[0]` is the label. */
 export type CharacterVoice = {
   names: string[];
   voice: string;
-  /** Feeds the reword prompt; empty means the model gets no persona. */
   personality?: string;
   description?: string;
 };
@@ -16,9 +14,7 @@ export type SavedSettings = {
   pocketVoice?: string;
   chatModel?: string;
   narratorVoice?: string;
-  /** VoiceStudio voices to warm at launch; empty means no pre-load. */
   preloadVoices?: string[];
-  /** Keyed by lower-case character name. */
   characterVoices?: Record<string, CharacterVoice>;
 };
 
@@ -28,7 +24,6 @@ const SILENCE_KEY = "voicestudio.silence";
 const PROGRESS_KEY = "voicestudio.progress";
 const READERS_KEY = "voicestudio.readers";
 
-/** The sentence that was playing when the app last stopped. */
 export type SavedProgress = { text: string; msg: number; index: number };
 
 export function loadSettings(): SavedSettings {
@@ -36,7 +31,6 @@ export function loadSettings(): SavedSettings {
     const parsed = JSON.parse(
       localStorage.getItem(SETTINGS_KEY) ?? "{}",
     ) as Omit<SavedSettings, "characterVoices"> & {
-      // Older saves stored one name, or only the voice id, per character.
       characterVoices?: Record<
         string,
         { names?: unknown; name?: string; voice: string;

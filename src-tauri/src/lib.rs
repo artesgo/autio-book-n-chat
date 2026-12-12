@@ -5,11 +5,9 @@ use tauri_plugin_shell::{process::CommandChild, ShellExt};
 
 const VOICESTUDIO_URL: &str = "http://127.0.0.1:3900/v1";
 const TRANSCRIBE_URL: &str = "http://127.0.0.1:3900/transcribe";
-// Pocket TTS binds to localhost (IPv6 ::1 on Windows), so don't force 127.0.0.1 here.
 const POCKET_URL: &str = "http://localhost:8000/tts";
 const RUSTINGSTRAVA: &str = "http://127.0.0.1:8080/v1";
 
-// The bundled Pocket TTS process, kept so it can be stopped when the app exits.
 struct PocketServer {
     child: Mutex<Option<CommandChild>>,
     error: Option<String>,
@@ -103,7 +101,6 @@ fn tts_model_ids(body: &str) -> Result<Vec<String>, serde_json::Error> {
         .collect())
 }
 
-// Returns the visible text of one SSE line; reasoning and control lines yield None.
 fn sse_delta(line: &str) -> Option<String> {
     let data = line.trim_start().strip_prefix("data:")?.trim();
     if data == "[DONE]" {
@@ -113,7 +110,6 @@ fn sse_delta(line: &str) -> Option<String> {
     chunk.choices.into_iter().next()?.delta.content
 }
 
-// Loads the TTS engine so the first real request doesn't pay the cold-start tax.
 #[tauri::command]
 async fn warmup() -> Result<(), String> {
     let _ = reqwest::Client::new()
@@ -124,9 +120,6 @@ async fn warmup() -> Result<(), String> {
     Ok(())
 }
 
-// Loads each chosen voice so its first real sentence doesn't pay the model
-// load. A voice is only loaded by using it, so this sends one tiny synthesis
-// request per voice and discards the audio. One bad voice does not stop the rest.
 #[tauri::command]
 async fn warm_voices(model: String, voices: Vec<String>) -> Result<(), String> {
     let client = reqwest::Client::new();
@@ -161,7 +154,6 @@ async fn warm_voices(model: String, voices: Vec<String>) -> Result<(), String> {
     }
 }
 
-// Loads the chat model the same way, with a one-token request.
 #[tauri::command]
 async fn warm_lm(model: String) -> Result<(), String> {
     let _ = reqwest::Client::new()
@@ -177,7 +169,6 @@ async fn warm_lm(model: String) -> Result<(), String> {
     Ok(())
 }
 
-// Only TTS engines are offered: STT models would fail on /audio/speech.
 #[tauri::command]
 async fn list_tts_models() -> Result<Vec<String>, String> {
     let body = get_text(&format!("{VOICESTUDIO_URL}/models")).await?;
@@ -200,7 +191,6 @@ async fn list_lm_models() -> Result<Vec<String>, String> {
     Ok(parsed.data.into_iter().map(|m| m.id).collect())
 }
 
-// Streams visible reply text over the channel as LM Studio produces it.
 #[tauri::command]
 async fn chat_completion_stream(
     model: String,
@@ -208,8 +198,6 @@ async fn chat_completion_stream(
     system: Option<String>,
     on_event: tauri::ipc::Channel<ChatEvent>,
 ) -> Result<(), String> {
-    // Replies are spoken aloud, so keep them short and free of markup. A caller
-    // with its own job (reword) replaces this instruction.
     let mut messages = messages;
     messages.insert(
         0,
@@ -267,8 +255,6 @@ async fn chat_completion_stream(
         .map_err(|e| e.to_string())
 }
 
-// VoiceStudio/ffmpeg picks the decoder from the extension, and MediaRecorder
-// reports a different container per platform.
 fn audio_filename(content_type: &str) -> &'static str {
     if content_type.contains("ogg") {
         "dictation.ogg"
@@ -281,8 +267,6 @@ fn audio_filename(content_type: &str) -> &'static str {
     }
 }
 
-// Takes the recorded audio as a raw IPC body, transcribes it, and returns the
-// text for the frontend to send as the user's chat message.
 #[tauri::command]
 async fn transcribe_speech(request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let tauri::ipc::InvokeBody::Raw(audio) = request.body() else {
@@ -341,8 +325,6 @@ async fn wav_bytes(
     Ok(tauri::ipc::Response::new(wav.to_vec()))
 }
 
-// Native save dialog + write, so the exported JSON lands wherever the user
-// picks on every platform. Returns the saved path, or None if cancelled.
 #[tauri::command]
 async fn save_session(app: tauri::AppHandle, contents: String) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
@@ -360,7 +342,6 @@ async fn save_session(app: tauri::AppHandle, contents: String) -> Result<Option<
     Ok(Some(path.display().to_string()))
 }
 
-// Save the composer's chapter project to the file the user picks.
 #[tauri::command]
 async fn save_story(app: tauri::AppHandle, contents: String) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
@@ -378,8 +359,6 @@ async fn save_story(app: tauri::AppHandle, contents: String) -> Result<Option<St
     Ok(Some(path.display().to_string()))
 }
 
-// Read a story project (or a plain text file) the user picks, with its path so
-// the frontend can autosave back to the same file.
 #[derive(serde::Serialize)]
 struct LoadedStory {
     path: String,
@@ -407,13 +386,11 @@ async fn load_story(app: tauri::AppHandle) -> Result<Option<LoadedStory>, String
     }))
 }
 
-// Write the project back to the file it came from, without a dialog.
 #[tauri::command]
 async fn save_story_to(path: String, contents: String) -> Result<(), String> {
     std::fs::write(&path, contents).map_err(|e| format!("Could not autosave the story: {e}"))
 }
 
-// Native open dialog + read. Returns the file text, or None if cancelled.
 #[tauri::command]
 async fn load_session(app: tauri::AppHandle) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
@@ -431,7 +408,6 @@ async fn load_session(app: tauri::AppHandle) -> Result<Option<String>, String> {
         .map_err(|e| format!("Could not read the session: {e}"))
 }
 
-// Returns the raw WAV bytes; the frontend turns them into a Blob and plays them.
 #[tauri::command]
 async fn synthesize_speech(
     model: String,
@@ -454,9 +430,6 @@ async fn synthesize_speech(
     wav_bytes(response, "VoiceStudio").await
 }
 
-// The bundled server takes several seconds to load its model after launch, so
-// requests wait for the port instead of failing on the first sentence. The
-// voice is a built-in name; cloning URLs need Kyutai's gated weights.
 #[tauri::command]
 async fn synthesize_pocket(
     text: String,
@@ -464,8 +437,6 @@ async fn synthesize_pocket(
     server: tauri::State<'_, PocketServer>,
 ) -> Result<tauri::ipc::Response, String> {
     let mut last = String::new();
-    // Only our own sidecar needs time to load; a standalone service is either
-    // answering now or not running.
     let attempts = if server.child.lock().unwrap().is_some() {
         120
     } else {
@@ -483,8 +454,6 @@ async fn synthesize_pocket(
             .await
         {
             Ok(response) => return wav_bytes(response, "Pocket TTS").await,
-            // Another Pocket TTS may already own the port, so only report a
-            // spawn failure once the request itself can't connect.
             Err(e) if e.is_connect() => {
                 if let Some(error) = &server.error {
                     return Err(error.clone());
@@ -504,7 +473,6 @@ async fn synthesize_pocket(
     }
 }
 
-// Windows ships the sidecar binary and starts it with the app.
 #[cfg(target_os = "windows")]
 fn start_pocket(app: &tauri::AppHandle) -> PocketServer {
     match app
@@ -513,7 +481,6 @@ fn start_pocket(app: &tauri::AppHandle) -> PocketServer {
         .and_then(|cmd| cmd.args(["serve", "--port", "8000"]).spawn())
     {
         Ok((mut events, child)) => {
-            // Drain the log so a full pipe can never stall the server.
             tauri::async_runtime::spawn(async move {
                 use tauri_plugin_shell::process::CommandEvent;
                 while let Some(event) = events.recv().await {
@@ -534,7 +501,6 @@ fn start_pocket(app: &tauri::AppHandle) -> PocketServer {
     }
 }
 
-// Other platforms have no bundled binary; look for a standalone service instead.
 #[cfg(not(target_os = "windows"))]
 fn start_pocket(_app: &tauri::AppHandle) -> PocketServer {
     tauri::async_runtime::spawn(async {
@@ -632,7 +598,6 @@ mod tests {
             sse_delta(r#"data: {"choices":[{"delta":{"content":"Hi"}}]}"#),
             Some("Hi".to_string())
         );
-        // reasoning-only deltas carry null content
         assert_eq!(
             sse_delta(r#"data: {"choices":[{"delta":{"content":null,"reasoning_content":"hmm"}}]}"#),
             None

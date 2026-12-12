@@ -4,14 +4,12 @@ export const SESSION_VERSION = 1;
 export type SessionSentence = {
   text: string;
   audio: string | null;
-  /** First moniker of the cast character reading the line; absent for narration. */
   reader?: string;
 };
 export type SessionMessage = {
   role: "user" | "assistant";
   content: string;
   readback?: boolean;
-  /** Readback started in the composer; it is kept out of the chat log. */
   composer?: boolean;
   sentences?: SessionSentence[];
 };
@@ -79,7 +77,6 @@ function parseMessage(raw: unknown, index: number): SessionMessage {
   return message;
 }
 
-// Parses and validates an exported session. Throws with a user-readable reason.
 export function parseSession(text: string): SessionFile {
   let data: unknown;
   try {

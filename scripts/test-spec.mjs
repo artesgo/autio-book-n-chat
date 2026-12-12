@@ -12,8 +12,6 @@ function unescape(text) {
 	return text.replace(/\\(["'`\\])/g, "$1");
 }
 
-// Reads the description out of a line such as test("name", () => { ... }).
-// shortcut: only single-line titles are found, extend if a title wraps.
 export function extractDescriptions(source) {
 	const descriptions = [];
 	for (const line of source.split(/\r?\n/)) {
@@ -27,7 +25,6 @@ export function extractDescriptions(source) {
 	return descriptions;
 }
 
-// Tests are grouped by the top-level describe block around them.
 export function extractGroups(source) {
 	const groups = [];
 	let current = null;
@@ -53,7 +50,6 @@ export function extractGroups(source) {
 			current.descriptions.push(unescape(testMatch[2]));
 			continue;
 		}
-		// A top-level closing brace ends the describe block.
 		if (line === "});") current = null;
 	}
 	return groups.filter((group) => group.descriptions.length > 0);

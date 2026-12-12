@@ -14,7 +14,6 @@ describe("Dictation level metering", () => {
     expect(calibrateSilence([0.002, 0.003, 0.004])).toBeCloseTo(0.01);
     expect(calibrateSilence([0.02, 0.02, 0.02])).toBeCloseTo(0.05);
     expect(calibrateSilence(Array(10).fill(0.5))).toBeCloseTo(0.2);
-    // One stray spike does not raise the threshold.
     expect(calibrateSilence([0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.9])).toBeCloseTo(
       0.025,
     );
@@ -27,7 +26,6 @@ describe("Dictation level metering", () => {
     expect(meterFill(0.06, 0.02)).toBe(1);
     expect(meterFill(1, 0.02)).toBe(1);
     expect(meterFill(-0.1, 0.02)).toBe(0);
-    // A missing threshold would otherwise divide by zero.
     expect(meterFill(0.5, 0)).toBe(0);
   });
 });

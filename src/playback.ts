@@ -6,9 +6,6 @@ type SentenceText = { text: string };
 type TranscriptLike = readonly { sentences?: readonly SentenceText[] }[];
 export type Progress = { text: string; msg: number; index: number };
 
-// Finds the sentence that was playing last time, so an imported session can
-// resume there. The saved position wins when it still holds that text;
-// otherwise the text is searched in reading order.
 export function findSentence(
   messages: TranscriptLike,
   progress: Progress | null,
@@ -25,12 +22,10 @@ export function findSentence(
   return null;
 }
 
-// Sentences of message i not played yet.
 export function sentencesLeft(m: MessageLike | undefined, i: number, playback: Playback | null) {
   return playback?.msg === i ? Math.max(0, (m?.sentences?.length ?? 0) - playback.index - 1) : 0;
 }
 
-// Sentence k has been spoken and greys out until the whole queue is done reading.
 export function sentenceRead(
   m: MessageLike,
   i: number,
@@ -42,7 +37,6 @@ export function sentenceRead(
   return playback?.msg === i && k < playback.index && !readOut(m, i, playback, busy, ttsBusy);
 }
 
-// Done being read: every sentence revealed and nothing still arriving.
 export function readOut(
   m: MessageLike,
   i: number,
@@ -56,8 +50,6 @@ export function readOut(
   return playback.index >= n && !busy && ttsBusy === 0;
 }
 
-// A reply keeps the floor while it is streaming, waiting on TTS, or has
-// sentences left to play.
 export function holdsPlayback(
   playback: Playback | null,
   sentenceCount: number,

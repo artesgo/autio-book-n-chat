@@ -2,9 +2,6 @@ import type { CharacterVoice } from "./settings";
 
 export type CharacterBook = Record<string, CharacterVoice>;
 
-// Names compare without case, spaces or punctuation, so "Dr. Smith", "Dr Smith"
-// and "dr-smith" all name the same character. A leading article is ignored too,
-// so "the engineer" finds a character saved as "Engineer".
 export function nameKey(name: string): string {
 	return name
 		.toLowerCase()
@@ -12,7 +9,6 @@ export function nameKey(name: string): string {
 		.replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
-// Resolves any moniker to the character that owns it.
 export function findCharacter(book: CharacterBook, name: string) {
 	const wanted = nameKey(name);
 	if (!wanted) return null;
@@ -26,9 +22,6 @@ export function findCharacter(book: CharacterBook, name: string) {
 	return null;
 }
 
-// The label to show for a story mention: the moniker that was actually used,
-// not the character's first stored name, so a mention of "Engineer" never
-// surfaces as an unrelated first moniker such as "Richmond".
 export function storyName(book: CharacterBook, name: string): string {
 	const found = findCharacter(book, name);
 	if (!found) return name;
@@ -40,8 +33,6 @@ export function storyName(book: CharacterBook, name: string): string {
 	);
 }
 
-// Drops one moniker from whichever character owns it, deleting that character
-// when it has no names left. Used to hand a line back to the narrator.
 export function removeMoniker(book: CharacterBook, name: string): CharacterBook {
 	const found = findCharacter(book, name);
 	if (!found) return book;
@@ -59,9 +50,6 @@ export function removeMoniker(book: CharacterBook, name: string): CharacterBook 
 	return next;
 }
 
-// Adds names to the character that already owns one of them, otherwise creates
-// one keyed by the first name. A missing voice keeps the existing one, and a
-// merge never drops the persona.
 export function addCharacter(
 	book: CharacterBook,
 	names: string[],
@@ -92,7 +80,6 @@ export function addCharacter(
 		};
 	}
 
-	// Adding a moniker to an existing character merges it in.
 	const merged = [...book[key].names];
 	for (const name of unique)
 		if (!merged.some((m) => nameKey(m) === nameKey(name))) merged.push(name);
@@ -102,8 +89,6 @@ export function addCharacter(
 	};
 }
 
-// Set one persona field; a name with no character yet joins the book with no
-// voice, because a detected character stays in the cast.
 export function setPersona(
 	book: CharacterBook,
 	name: string,
@@ -117,14 +102,12 @@ export function setPersona(
 	return { ...book, [key]: { ...base, [field]: value } };
 }
 
-/** A character's persona as stored in the story project. */
 export type ProjectCharacter = {
 	name: string;
 	personality?: string;
 	description?: string;
 };
 
-// Personas travel with the story file; voice ids stay on this machine.
 export function projectCharacters(book: CharacterBook): ProjectCharacter[] {
 	const out: ProjectCharacter[] = [];
 	for (const character of Object.values(book)) {
@@ -139,7 +122,6 @@ export function projectCharacters(book: CharacterBook): ProjectCharacter[] {
 	return out;
 }
 
-// Merge a project's personas into the local book, keeping local voices.
 export function applyPersonas(
 	book: CharacterBook,
 	characters: ProjectCharacter[],
